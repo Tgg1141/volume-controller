@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">التحكم بالصوت</string>
+    <string name="tile_label">زر الصوت</string>
+    <string name="notif_channel_name">الزر العائم للصوت</string>
+    <string name="notif_channel_desc">إشعار دائم لتشغيل الزر العائم والتحكم في الصوت من أي مكان</string>
+    <string name="notif_title">التحكم بالصوت نشط</string>
+    <string name="notif_text">اضغط لفتح التطبيق أو استخدم الأزرار بالأسفل</string>
+</resources>

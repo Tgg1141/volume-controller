@@ -1,0 +1,68 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform 34 and build-tools
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK (installable)
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Copy APK with friendly name
+        run: cp app/build/outputs/apk/debug/app-debug.apk VolumeController-v1.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VolumeController-v1.0-apk
+          path: VolumeController-v1.0.apk
+
+      - name: Publish Release with direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "التحكم بالصوت v1.0.0 (Android 8+)"
+          body: |
+            تطبيق أندرويد خفيف للتحكم في مستوى الصوت بزر عائم فوق التطبيقات (يدعم Android 8.0 فأحدث).
+
+            ### المميزات
+            - زر دائري عائم قابل للسحب واللصق بحافة الشاشة، أو شريط `+/-` سريع.
+            - ضغط مستمر على `+` و`-` لرفع/خفض الصوت بسرعة.
+            - لوحة تحكم سريعة للوسائط والرنين والمنبه + زر كتم/إلغاء كتم.
+            - اختصار في شريط الإعدادات السريعة (`زر الصوت`) وأزرار في الإشعار الدائم.
+            - يعمل تلقائياً بعد إعادة تشغيل الهاتف (اختياري).
+
+            ### التثبيت
+            حمّل ملف `VolumeController-v1.0.apk` بالأسفل وثبّته على هاتفك، ثم اسمح بإذن **الظهور فوق التطبيقات الأخرى**.
+          files: VolumeController-v1.0.apk
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
