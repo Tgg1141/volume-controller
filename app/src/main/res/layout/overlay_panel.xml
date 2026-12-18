@@ -132,6 +132,45 @@
 
     </LinearLayout>
 
+    <!-- Sound Booster row (100%..300%) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/label_boost_short"
+            android:textColor="@color/text_secondary"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/panel_boost_seekbar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:max="200"
+            android:progress="0"
+            android:progressTint="@color/accent_amber"
+            android:thumbTint="@color/accent_amber" />
+
+        <TextView
+            android:id="@+id/panel_boost_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="100%"
+            android:textColor="@color/accent_amber"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+    </LinearLayout>
+
     <!-- Footer action buttons -->
     <LinearLayout
         android:layout_width="match_parent"

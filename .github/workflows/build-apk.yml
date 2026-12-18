@@ -38,35 +38,33 @@ jobs:
 
       - name: Copy APK with friendly name and print size
         run: |
-          cp app/build/outputs/apk/release/app-release.apk VolumeController-v1.1.apk
-          ls -lh VolumeController-v1.1.apk
+          cp app/build/outputs/apk/release/app-release.apk VolumeController-v1.2.apk
+          ls -lh VolumeController-v1.2.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VolumeController-v1.1-apk
-          path: VolumeController-v1.1.apk
+          name: VolumeController-v1.2-apk
+          path: VolumeController-v1.2.apk
 
       - name: Publish Release with direct APK download
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: "التحكم بالصوت v1.1.0 (أخف وأسرع)"
+          tag_name: v1.2.0
+          name: "Volume Controller v1.2.0 (300% Sound Booster)"
           body: |
-            تحديث لتحسين الأداء وتقليل استهلاك الرام والبطارية وحجم التطبيق (يدعم Android 8.0 فأحدث).
+            Lightweight Android floating volume controller with bilingual English/Arabic UI and a Sound Booster up to **300%** (+15.0 dB via Android `LoudnessEnhancer`).
 
-            ### التحسينات الجديدة
-            - التحويل إلى نسخة **Release** مضغوطة ومُحسَّنة عبر R8 (`minifyEnabled` + `shrinkResources`).
-            - تقليل استدعاءات `AudioManager` عبر تخزين مؤقت (cache) للخدمة وحدود الصوت (`min`/`max`).
-            - تجاهل تحديثات الصوت الخاصة بالقنوات غير المعروضة، وعدم إعادة رسم الواجهة لو القيمة ما اتغيرتش.
-            - تخزين أبعاد الشاشة وتحديثها فقط عند دوران الشاشة، مع إلغاء حركة السحب السابقة عند اللمس الجديد.
-            - تجميع تحديثات شريط الشفافية لمنع استدعاء الخدمة مع كل بكسل حركة.
-            - تخفيف ظلال النوافذ العائمة لسحب أكثر سلاسة على الأجهزة الضعيفة، وتعطيل `allowBackup`.
-            - دعم اللغتين **الإنجليزية والعربية** تلقائياً حسب لغة الجهاز (مع دعم اختيار لغة التطبيق على Android 13+)، وضبط اتجاه الواجهة LTR/RTL تلقائياً.
+            ### What's New in v1.2.0
+            - Added **Sound Booster (100%–300%)** card in the main app with slider, quick presets (`Off`, `150%`, `200%`, `300%`), exact `+dB` display, and safety warning.
+            - Added a compact **Boost** slider directly inside the floating overlay panel for quick access over any app.
+            - Zero idle overhead: `LoudnessEnhancer` is completely released when boost is set to `100%` (Off) or when inactive.
+            - Graceful fallback if a device ROM restricts global audio session `0`.
+            - Full English & Arabic localization kept in sync.
 
-            ### ملاحظة للتثبيت
-            هذه النسخة مبنية كـ **Release** (`com.tgg.volumecontroller`) بدلاً من Debug (`com.tgg.volumecontroller.debug`). يمكنك تثبيت `VolumeController-v1.1.apk` وإزالة النسخة القديمة إن وُجدت.
-          files: VolumeController-v1.1.apk
+            ### Install
+            Download `VolumeController-v1.2.apk` below to update from `v1.1.0`.
+          files: VolumeController-v1.2.apk
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

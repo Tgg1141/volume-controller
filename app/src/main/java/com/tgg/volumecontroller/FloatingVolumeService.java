@@ -72,6 +72,7 @@ public class FloatingVolumeService extends Service {
     private int activeStream = AudioManager.STREAM_MUSIC;
     private boolean showSystemUi = false;
     private int opacityPercent = 90;
+    private int boostPercent = BoostHelper.MIN_BOOST;
 
     // Anchor references & last rendered state to skip redundant redraws
     private TextView pillPct;
@@ -87,13 +88,17 @@ public class FloatingVolumeService extends Service {
     private TextView chipRing;
     private TextView chipAlarm;
     private SeekBar panelSeekBar;
+    private SeekBar panelBoostSeekBar;
+    private TextView panelBoostVal;
     private TextView panelBtnMute;
     private boolean isUserSeeking = false;
+    private boolean isUserSeekingBoost = false;
     private int lastPanelStream = -1;
     private int lastPanelPct = -1;
     private int lastPanelMuted = -1;
     private int lastPanelRange = -1;
     private int lastPanelProgress = -1;
+    private int lastPanelBoost = -1;
 
     private final Runnable autoCollapseRunnable = this::hidePanel;
 
@@ -141,6 +146,9 @@ public class FloatingVolumeService extends Service {
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         refreshScreenMetrics();
         refreshCachedPrefs();
+        if (boostPercent > BoostHelper.MIN_BOOST) {
+            BoostHelper.apply(this, boostPercent);
+        }
 
         createNotificationChannel();
         startForegroundCompat(buildNotification());
@@ -186,6 +194,7 @@ public class FloatingVolumeService extends Service {
                     return START_NOT_STICKY;
                 }
                 refreshCachedPrefs();
+                BoostHelper.apply(this, boostPercent);
                 int modeHash = Prefs.getMode(this).hashCode();
                 if (anchorView == null || modeHash != currentModeHash) {
                     hidePanel();
@@ -228,6 +237,9 @@ public class FloatingVolumeService extends Service {
         try {
             unregisterReceiver(volumeReceiver);
         } catch (Exception ignored) {
+        }
+        if (!MainActivity.isVisible) {
+            BoostHelper.release();
         }
         broadcastStateChanged();
         super.onDestroy();
@@ -373,6 +385,7 @@ public class FloatingVolumeService extends Service {
         activeStream = Prefs.getActiveStream(this);
         showSystemUi = Prefs.isShowSystemUi(this);
         opacityPercent = Prefs.getOpacityPercent(this);
+        boostPercent = Prefs.getBoostPercent(this);
     }
 
     private void refreshScreenMetrics() {
@@ -540,6 +553,8 @@ public class FloatingVolumeService extends Service {
         chipRing = panelView.findViewById(R.id.chip_ring);
         chipAlarm = panelView.findViewById(R.id.chip_alarm);
         panelSeekBar = panelView.findViewById(R.id.panel_seekbar);
+        panelBoostSeekBar = panelView.findViewById(R.id.panel_boost_seekbar);
+        panelBoostVal = panelView.findViewById(R.id.panel_boost_val);
         panelBtnMute = panelView.findViewById(R.id.panel_btn_mute);
 
         ImageButton btnUp = panelView.findViewById(R.id.panel_btn_up);
@@ -573,6 +588,31 @@ public class FloatingVolumeService extends Service {
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
                 isUserSeeking = false;
+                resetAutoCollapse();
+            }
+        });
+
+        panelBoostSeekBar.setMax(BoostHelper.MAX_BOOST - BoostHelper.MIN_BOOST);
+        panelBoostSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                boostPercent = BoostHelper.MIN_BOOST + progress;
+                boolean ok = BoostHelper.apply(FloatingVolumeService.this, boostPercent);
+                updatePanelBoostLabel(ok);
+                resetAutoCollapse();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                isUserSeekingBoost = true;
+                handler.removeCallbacks(autoCollapseRunnable);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                isUserSeekingBoost = false;
+                Prefs.setBoostPercent(FloatingVolumeService.this, boostPercent);
                 resetAutoCollapse();
             }
         });
@@ -641,6 +681,18 @@ public class FloatingVolumeService extends Service {
         lastPanelMuted = -1;
         lastPanelRange = -1;
         lastPanelProgress = -1;
+        lastPanelBoost = -1;
+    }
+
+    private void updatePanelBoostLabel(boolean ok) {
+        if (panelBoostVal == null) return;
+        panelBoostVal.setText(ok ? (boostPercent + "%") : "N/A");
+        int colorRes = !ok ? R.color.text_secondary
+                : boostPercent > 250 ? R.color.accent_red
+                : boostPercent > BoostHelper.MIN_BOOST ? R.color.accent_amber
+                : R.color.accent;
+        panelBoostVal.setTextColor(getColor(colorRes));
+        lastPanelBoost = boostPercent;
     }
 
     private void hidePanel() {
@@ -657,7 +709,10 @@ public class FloatingVolumeService extends Service {
         chipRing = null;
         chipAlarm = null;
         panelSeekBar = null;
+        panelBoostSeekBar = null;
+        panelBoostVal = null;
         panelBtnMute = null;
+        isUserSeekingBoost = false;
         resetPanelRenderCache();
         isPanelOpen = false;
     }
@@ -723,6 +778,10 @@ public class FloatingVolumeService extends Service {
                     panelSeekBar.setProgress(progress);
                     lastPanelProgress = progress;
                 }
+            }
+            if (!isUserSeekingBoost && boostPercent != lastPanelBoost) {
+                panelBoostSeekBar.setProgress(boostPercent - BoostHelper.MIN_BOOST);
+                updatePanelBoostLabel(BoostHelper.isSupported());
             }
         }
     }

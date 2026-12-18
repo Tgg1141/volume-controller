@@ -30,6 +30,8 @@ public class MainActivity extends Activity {
     private static final int REQ_OVERLAY_PERMISSION = 2001;
     private static final int REQ_NOTIF_PERMISSION = 2002;
 
+    static volatile boolean isVisible = false;
+
     private static final int[] STREAMS = new int[]{
             AudioManager.STREAM_MUSIC,
             AudioManager.STREAM_RING,
@@ -66,6 +68,15 @@ public class MainActivity extends Activity {
     private SeekBar seekOpacity;
     private Switch switchSystemUi;
     private Switch switchAutoStart;
+    private TextView tvBoostVal;
+    private TextView tvBoostHint;
+    private SeekBar seekBoost;
+    private TextView chipBoost100;
+    private TextView chipBoost150;
+    private TextView chipBoost200;
+    private TextView chipBoost300;
+    private int currentBoost = BoostHelper.MIN_BOOST;
+    private boolean boostOk = true;
     private final List<StreamRow> streamRows = new ArrayList<>(STREAMS.length);
     private boolean opacityUpdatePending = false;
     private int pendingOpacityValue = 90;
@@ -114,6 +125,13 @@ public class MainActivity extends Activity {
         seekOpacity = findViewById(R.id.seek_opacity);
         switchSystemUi = findViewById(R.id.switch_system_ui);
         switchAutoStart = findViewById(R.id.switch_auto_start);
+        tvBoostVal = findViewById(R.id.tv_boost_val);
+        tvBoostHint = findViewById(R.id.tv_boost_hint);
+        seekBoost = findViewById(R.id.seek_boost);
+        chipBoost100 = findViewById(R.id.chip_boost_100);
+        chipBoost150 = findViewById(R.id.chip_boost_150);
+        chipBoost200 = findViewById(R.id.chip_boost_200);
+        chipBoost300 = findViewById(R.id.chip_boost_300);
 
         btnToggleOverlay.setOnClickListener(v -> onToggleOverlayClicked());
 
@@ -172,15 +190,92 @@ public class MainActivity extends Activity {
         switchAutoStart.setChecked(Prefs.isAutoStart(this));
         switchAutoStart.setOnCheckedChangeListener((btn, checked) -> Prefs.setAutoStart(this, checked));
 
+        setupBoostControls();
         buildStreamRows();
         refreshModeChips();
         refreshServiceStatus();
         refreshAllSliders();
     }
 
+    private void setupBoostControls() {
+        seekBoost.setMax(BoostHelper.MAX_BOOST - BoostHelper.MIN_BOOST);
+        seekBoost.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                currentBoost = BoostHelper.MIN_BOOST + progress;
+                boostOk = BoostHelper.apply(MainActivity.this, currentBoost);
+                renderBoostUi();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                Prefs.setBoostPercent(MainActivity.this, currentBoost);
+                FloatingVolumeService.notifySettingsUpdated(MainActivity.this);
+                renderBoostUi();
+            }
+        });
+
+        chipBoost100.setOnClickListener(v -> applyBoostPreset(100));
+        chipBoost150.setOnClickListener(v -> applyBoostPreset(150));
+        chipBoost200.setOnClickListener(v -> applyBoostPreset(200));
+        chipBoost300.setOnClickListener(v -> applyBoostPreset(300));
+    }
+
+    private void applyBoostPreset(int percent) {
+        currentBoost = BoostHelper.clampPercent(percent);
+        Prefs.setBoostPercent(this, currentBoost);
+        BoostHelper.resetSupportCheck();
+        boostOk = BoostHelper.apply(this, currentBoost);
+        seekBoost.setProgress(currentBoost - BoostHelper.MIN_BOOST);
+        FloatingVolumeService.notifySettingsUpdated(this);
+        renderBoostUi();
+    }
+
+    private void syncBoostFromPrefs() {
+        currentBoost = Prefs.getBoostPercent(this);
+        seekBoost.setProgress(currentBoost - BoostHelper.MIN_BOOST);
+        if (currentBoost > BoostHelper.MIN_BOOST) {
+            BoostHelper.resetSupportCheck();
+            boostOk = BoostHelper.apply(this, currentBoost);
+        } else {
+            boostOk = true;
+        }
+        renderBoostUi();
+    }
+
+    private void renderBoostUi() {
+        tvBoostVal.setText(BoostHelper.formatLabel(currentBoost));
+        int colorRes = !boostOk ? R.color.accent_red
+                : currentBoost > 250 ? R.color.accent_red
+                : currentBoost > BoostHelper.MIN_BOOST ? R.color.accent_amber
+                : R.color.accent;
+        tvBoostVal.setTextColor(getColor(colorRes));
+
+        chipBoost100.setBackgroundResource(currentBoost == 100 ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+        chipBoost150.setBackgroundResource(currentBoost == 150 ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+        chipBoost200.setBackgroundResource(currentBoost == 200 ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+        chipBoost300.setBackgroundResource(currentBoost == 300 ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+
+        if (!boostOk && currentBoost > BoostHelper.MIN_BOOST) {
+            tvBoostHint.setText(R.string.boost_unsupported);
+            tvBoostHint.setTextColor(getColor(R.color.accent_red));
+        } else if (currentBoost > BoostHelper.MIN_BOOST && !FloatingVolumeService.isRunning) {
+            tvBoostHint.setText(R.string.boost_bg_hint);
+            tvBoostHint.setTextColor(getColor(R.color.accent_amber));
+        } else {
+            tvBoostHint.setText(R.string.boost_warning);
+            tvBoostHint.setTextColor(getColor(R.color.text_secondary));
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        isVisible = true;
         IntentFilter filter = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
         filter.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
         filter.addAction(FloatingVolumeService.ACTION_STATE_CHANGED);
@@ -190,11 +285,13 @@ public class MainActivity extends Activity {
             registerReceiver(updateReceiver, filter);
         }
         refreshServiceStatus();
+        syncBoostFromPrefs();
         refreshAllSliders();
     }
 
     @Override
     protected void onPause() {
+        isVisible = false;
         if (opacityUpdatePending && seekOpacity != null) {
             seekOpacity.removeCallbacks(sendOpacityRunnable);
             opacityUpdatePending = false;
@@ -206,6 +303,14 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (!FloatingVolumeService.isRunning) {
+            BoostHelper.release();
+        }
+        super.onDestroy();
     }
 
     private void buildStreamRows() {
@@ -343,6 +448,9 @@ public class MainActivity extends Activity {
             }
             btnToggleOverlay.setText(hasPerm ? R.string.btn_start_overlay : R.string.btn_grant_and_start);
             btnToggleOverlay.setBackgroundResource(R.drawable.bg_btn_primary);
+        }
+        if (tvBoostHint != null) {
+            renderBoostUi();
         }
     }
 

@@ -53,4 +53,11 @@
     <string name="desc_more">More</string>
     <string name="desc_settings">Settings</string>
     <string name="desc_close">Collapse</string>
+
+    <string name="card_boost_title">Sound Booster (up to 300%)</string>
+    <string name="label_boost_short">Boost</string>
+    <string name="boost_off">Off</string>
+    <string name="boost_warning">High boost may distort audio or damage speakers and hearing. Use with care.</string>
+    <string name="boost_bg_hint">Start the floating button to keep boost active in the background.</string>
+    <string name="boost_unsupported">Global audio boost is restricted by this device.</string>
 </resources>

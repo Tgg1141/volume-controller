@@ -18,6 +18,7 @@ public final class Prefs {
     private static final String KEY_POS_Y = "pos_y";
     private static final String KEY_ON_RIGHT = "on_right";
     private static final String KEY_MUTE_RESTORE_PREFIX = "mute_restore_";
+    private static final String KEY_BOOST_PERCENT = "boost_percent"; // 100..300
 
     private Prefs() {}
 
@@ -101,5 +102,13 @@ public final class Prefs {
 
     public static void setMuteRestoreVolume(Context context, int stream, int vol) {
         sp(context).edit().putInt(KEY_MUTE_RESTORE_PREFIX + stream, vol).apply();
+    }
+
+    public static int getBoostPercent(Context context) {
+        return BoostHelper.clampPercent(sp(context).getInt(KEY_BOOST_PERCENT, BoostHelper.MIN_BOOST));
+    }
+
+    public static void setBoostPercent(Context context, int percent) {
+        sp(context).edit().putInt(KEY_BOOST_PERCENT, BoostHelper.clampPercent(percent)).apply();
     }
 }

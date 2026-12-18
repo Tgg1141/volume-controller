@@ -53,4 +53,11 @@
     <string name="desc_more">المزيد</string>
     <string name="desc_settings">الإعدادات</string>
     <string name="desc_close">تصغير</string>
+
+    <string name="card_boost_title">مُضخّم الصوت (حتى 300%)</string>
+    <string name="label_boost_short">التضخيم</string>
+    <string name="boost_off">إيقاف</string>
+    <string name="boost_warning">التضخيم العالي قد يشوّش الصوت أو يضر السماعة أو السمع. استخدمه بحذر.</string>
+    <string name="boost_bg_hint">شغّل الزر العائم عشان التضخيم يفضل شغّال في الخلفية.</string>
+    <string name="boost_unsupported">هذا الجهاز لا يسمح بتضخيم الصوت العام على مستوى النظام.</string>
 </resources>

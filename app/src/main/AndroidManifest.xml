@@ -17,6 +17,9 @@
     <!-- Optional Do Not Disturb access check when muting/unmuting ringtone -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- Needed for LoudnessEnhancer sound booster -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
     <application
         android:allowBackup="false"
         android:localeConfig="@xml/locales_config"
