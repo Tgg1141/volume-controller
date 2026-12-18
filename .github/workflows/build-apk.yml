@@ -33,36 +33,40 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK (installable)
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build optimized Release APK (installable)
+        run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Copy APK with friendly name
-        run: cp app/build/outputs/apk/debug/app-debug.apk VolumeController-v1.0.apk
+      - name: Copy APK with friendly name and print size
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk VolumeController-v1.1.apk
+          ls -lh VolumeController-v1.1.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VolumeController-v1.0-apk
-          path: VolumeController-v1.0.apk
+          name: VolumeController-v1.1-apk
+          path: VolumeController-v1.1.apk
 
       - name: Publish Release with direct APK download
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "التحكم بالصوت v1.0.0 (Android 8+)"
+          tag_name: v1.1.0
+          name: "التحكم بالصوت v1.1.0 (أخف وأسرع)"
           body: |
-            تطبيق أندرويد خفيف للتحكم في مستوى الصوت بزر عائم فوق التطبيقات (يدعم Android 8.0 فأحدث).
+            تحديث لتحسين الأداء وتقليل استهلاك الرام والبطارية وحجم التطبيق (يدعم Android 8.0 فأحدث).
 
-            ### المميزات
-            - زر دائري عائم قابل للسحب واللصق بحافة الشاشة، أو شريط `+/-` سريع.
-            - ضغط مستمر على `+` و`-` لرفع/خفض الصوت بسرعة.
-            - لوحة تحكم سريعة للوسائط والرنين والمنبه + زر كتم/إلغاء كتم.
-            - اختصار في شريط الإعدادات السريعة (`زر الصوت`) وأزرار في الإشعار الدائم.
-            - يعمل تلقائياً بعد إعادة تشغيل الهاتف (اختياري).
+            ### التحسينات الجديدة
+            - التحويل إلى نسخة **Release** مضغوطة ومُحسَّنة عبر R8 (`minifyEnabled` + `shrinkResources`).
+            - تقليل استدعاءات `AudioManager` عبر تخزين مؤقت (cache) للخدمة وحدود الصوت (`min`/`max`).
+            - تجاهل تحديثات الصوت الخاصة بالقنوات غير المعروضة، وعدم إعادة رسم الواجهة لو القيمة ما اتغيرتش.
+            - تخزين أبعاد الشاشة وتحديثها فقط عند دوران الشاشة، مع إلغاء حركة السحب السابقة عند اللمس الجديد.
+            - تجميع تحديثات شريط الشفافية لمنع استدعاء الخدمة مع كل بكسل حركة.
+            - تخفيف ظلال النوافذ العائمة لسحب أكثر سلاسة على الأجهزة الضعيفة، وتعطيل `allowBackup`.
+            - دعم اللغتين **الإنجليزية والعربية** تلقائياً حسب لغة الجهاز (مع دعم اختيار لغة التطبيق على Android 13+)، وضبط اتجاه الواجهة LTR/RTL تلقائياً.
 
-            ### التثبيت
-            حمّل ملف `VolumeController-v1.0.apk` بالأسفل وثبّته على هاتفك، ثم اسمح بإذن **الظهور فوق التطبيقات الأخرى**.
-          files: VolumeController-v1.0.apk
+            ### ملاحظة للتثبيت
+            هذه النسخة مبنية كـ **Release** (`com.tgg.volumecontroller`) بدلاً من Debug (`com.tgg.volumecontroller.debug`). يمكنك تثبيت `VolumeController-v1.1.apk` وإزالة النسخة القديمة إن وُجدت.
+          files: VolumeController-v1.1.apk
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

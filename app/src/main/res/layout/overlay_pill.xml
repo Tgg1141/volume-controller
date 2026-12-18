@@ -4,7 +4,7 @@
     android:layout_width="52dp"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_overlay_panel"
-    android:elevation="8dp"
+    android:elevation="2dp"
     android:gravity="center_horizontal"
     android:orientation="vertical"
     android:padding="6dp">
@@ -14,7 +14,7 @@
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="@drawable/bg_circle_btn"
-        android:contentDescription="رفع الصوت"
+        android:contentDescription="@string/desc_vol_up"
         android:padding="8dp"
         android:src="@drawable/ic_add"
         android:tint="@color/accent" />
@@ -35,7 +35,7 @@
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="@drawable/bg_circle_btn"
-        android:contentDescription="خفض الصوت"
+        android:contentDescription="@string/desc_vol_down"
         android:padding="8dp"
         android:src="@drawable/ic_remove"
         android:tint="@color/text_primary" />
@@ -46,7 +46,7 @@
         android:layout_height="30dp"
         android:layout_marginTop="4dp"
         android:background="@android:color/transparent"
-        android:contentDescription="المزيد"
+        android:contentDescription="@string/desc_more"
         android:padding="4dp"
         android:src="@drawable/ic_volume_up"
         android:tint="@color/text_secondary" />

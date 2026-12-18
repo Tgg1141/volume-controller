@@ -40,12 +40,18 @@ public class MainActivity extends Activity {
 
     private static final class StreamRow {
         final int stream;
+        final int min;
+        final int max;
         final SeekBar seekBar;
         final TextView percent;
         boolean seeking = false;
+        int lastProgress = -1;
+        int lastPct = -1;
 
-        StreamRow(int stream, SeekBar seekBar, TextView percent) {
+        StreamRow(int stream, int min, int max, SeekBar seekBar, TextView percent) {
             this.stream = stream;
+            this.min = min;
+            this.max = max;
             this.seekBar = seekBar;
             this.percent = percent;
         }
@@ -60,13 +66,34 @@ public class MainActivity extends Activity {
     private SeekBar seekOpacity;
     private Switch switchSystemUi;
     private Switch switchAutoStart;
-    private final List<StreamRow> streamRows = new ArrayList<>();
+    private final List<StreamRow> streamRows = new ArrayList<>(STREAMS.length);
+    private boolean opacityUpdatePending = false;
+    private int pendingOpacityValue = 90;
+    private int lastOpacityLabel = -1;
+
+    private final Runnable sendOpacityRunnable = new Runnable() {
+        @Override
+        public void run() {
+            opacityUpdatePending = false;
+            Prefs.setOpacityPercent(MainActivity.this, pendingOpacityValue);
+            FloatingVolumeService.notifySettingsUpdated(MainActivity.this);
+        }
+    };
 
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (FloatingVolumeService.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (FloatingVolumeService.ACTION_STATE_CHANGED.equals(action)) {
                 refreshServiceStatus();
+            } else if ("android.media.VOLUME_CHANGED_ACTION".equals(action)) {
+                int changedStream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
+                if (changedStream != -1) {
+                    refreshStreamSlider(changedStream);
+                } else {
+                    refreshAllSliders();
+                }
             } else {
                 refreshAllSliders();
             }
@@ -103,6 +130,8 @@ public class MainActivity extends Activity {
         });
 
         int savedOpacity = Prefs.getOpacityPercent(this);
+        pendingOpacityValue = savedOpacity;
+        lastOpacityLabel = savedOpacity;
         seekOpacity.setMax(70); // represents 30..100
         seekOpacity.setProgress(savedOpacity - 30);
         tvOpacityVal.setText(savedOpacity + "%");
@@ -111,16 +140,27 @@ public class MainActivity extends Activity {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 int val = 30 + progress;
-                tvOpacityVal.setText(val + "%");
-                Prefs.setOpacityPercent(MainActivity.this, val);
-                FloatingVolumeService.notifySettingsUpdated(MainActivity.this);
+                pendingOpacityValue = val;
+                if (val != lastOpacityLabel) {
+                    tvOpacityVal.setText(val + "%");
+                    lastOpacityLabel = val;
+                }
+                if (!opacityUpdatePending) {
+                    opacityUpdatePending = true;
+                    seekBar.postDelayed(sendOpacityRunnable, 100);
+                }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {}
 
             @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                seekBar.removeCallbacks(sendOpacityRunnable);
+                opacityUpdatePending = false;
+                Prefs.setOpacityPercent(MainActivity.this, pendingOpacityValue);
+                FloatingVolumeService.notifySettingsUpdated(MainActivity.this);
+            }
         });
 
         switchSystemUi.setChecked(Prefs.isShowSystemUi(this));
@@ -155,6 +195,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (opacityUpdatePending && seekOpacity != null) {
+            seekOpacity.removeCallbacks(sendOpacityRunnable);
+            opacityUpdatePending = false;
+            Prefs.setOpacityPercent(this, pendingOpacityValue);
+            FloatingVolumeService.notifySettingsUpdated(this);
+        }
         try {
             unregisterReceiver(updateReceiver);
         } catch (Exception ignored) {
@@ -174,17 +220,25 @@ public class MainActivity extends Activity {
             ImageButton btnDown = rowView.findViewById(R.id.row_btn_down);
             ImageButton btnUp = rowView.findViewById(R.id.row_btn_up);
 
-            label.setText(VolumeHelper.getStreamLabel(stream));
-            final StreamRow row = new StreamRow(stream, seekBar, percent);
+            int min = VolumeHelper.getMin(this, stream);
+            int max = VolumeHelper.getMax(this, stream);
+            seekBar.setMax(Math.max(1, max - min));
+            label.setText(VolumeHelper.getStreamLabel(this, stream));
+            final StreamRow row = new StreamRow(stream, min, max, seekBar, percent);
             streamRows.add(row);
 
             seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                     if (!fromUser) return;
-                    int min = VolumeHelper.getMin(MainActivity.this, stream);
-                    VolumeHelper.setVolume(MainActivity.this, stream, min + progress, false);
-                    percent.setText(VolumeHelper.getPercent(MainActivity.this, stream) + "%");
+                    int target = row.min + progress;
+                    VolumeHelper.setVolume(MainActivity.this, stream, target, false);
+                    int pct = VolumeHelper.calcPercent(row.min, row.max, target);
+                    if (pct != row.lastPct) {
+                        percent.setText(pct + "%");
+                        row.lastPct = pct;
+                    }
+                    row.lastProgress = progress;
                 }
 
                 @Override
@@ -200,12 +254,12 @@ public class MainActivity extends Activity {
 
             btnDown.setOnClickListener(v -> {
                 VolumeHelper.adjust(this, stream, -1, Prefs.isShowSystemUi(this));
-                refreshAllSliders();
+                refreshStreamSlider(stream);
             });
 
             btnUp.setOnClickListener(v -> {
                 VolumeHelper.adjust(this, stream, 1, Prefs.isShowSystemUi(this));
-                refreshAllSliders();
+                refreshStreamSlider(stream);
             });
 
             container.addView(rowView);
@@ -221,7 +275,7 @@ public class MainActivity extends Activity {
         }
 
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "اسمح للتطبيق بالظهور فوق التطبيقات الأخرى", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.toast_grant_overlay, Toast.LENGTH_LONG).show();
             Intent intent = new Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())
@@ -257,7 +311,7 @@ public class MainActivity extends Activity {
                 requestNotificationPermissionIfNeeded();
                 startOverlayNow();
             } else {
-                Toast.makeText(this, "لم يتم منح إذن الظهور فوق التطبيقات", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.toast_overlay_denied, Toast.LENGTH_SHORT).show();
             }
             refreshServiceStatus();
         }
@@ -274,34 +328,50 @@ public class MainActivity extends Activity {
         boolean running = FloatingVolumeService.isRunning;
 
         if (running) {
-            tvStatusBadge.setText("يعمل الآن");
+            tvStatusBadge.setText(R.string.status_running);
             tvStatusBadge.setTextColor(getColor(R.color.accent_green));
-            tvPermissionHint.setText("الزر العائم ظاهر فوق التطبيقات. اسحبه لأي مكان أو اضغط عليه للتحكم.");
-            btnToggleOverlay.setText("إيقاف الزر العائم");
+            tvPermissionHint.setText(R.string.hint_running);
+            btnToggleOverlay.setText(R.string.btn_stop_overlay);
             btnToggleOverlay.setBackgroundResource(R.drawable.bg_btn_danger);
         } else {
-            tvStatusBadge.setText("متوقف");
+            tvStatusBadge.setText(R.string.status_stopped);
             tvStatusBadge.setTextColor(getColor(R.color.text_secondary));
             if (hasPerm) {
-                tvPermissionHint.setText("الإذن ممنوح وجاهز. اضغط بالأسفل لتشغيل الزر العائم.");
+                tvPermissionHint.setText(R.string.hint_ready);
             } else {
-                tvPermissionHint.setText("اضغط بالأسفل لمنح إذن «الظهور فوق التطبيقات الأخرى» ثم التشغيل.");
+                tvPermissionHint.setText(R.string.hint_need_perm);
             }
-            btnToggleOverlay.setText(hasPerm ? "تشغيل الزر العائم" : "منح الإذن وتشغيل الزر");
+            btnToggleOverlay.setText(hasPerm ? R.string.btn_start_overlay : R.string.btn_grant_and_start);
             btnToggleOverlay.setBackgroundResource(R.drawable.bg_btn_primary);
         }
     }
 
     private void refreshAllSliders() {
         for (StreamRow row : streamRows) {
-            int min = VolumeHelper.getMin(this, row.stream);
-            int max = VolumeHelper.getMax(this, row.stream);
-            int cur = VolumeHelper.getCurrent(this, row.stream);
-            if (!row.seeking) {
-                row.seekBar.setMax(Math.max(1, max - min));
-                row.seekBar.setProgress(Math.max(0, cur - min));
+            updateRow(row);
+        }
+    }
+
+    private void refreshStreamSlider(int stream) {
+        for (StreamRow row : streamRows) {
+            if (row.stream == stream) {
+                updateRow(row);
+                return;
             }
-            row.percent.setText(VolumeHelper.getPercent(this, row.stream) + "%");
+        }
+    }
+
+    private void updateRow(StreamRow row) {
+        int cur = VolumeHelper.getCurrent(this, row.stream);
+        int progress = Math.max(0, cur - row.min);
+        if (!row.seeking && progress != row.lastProgress) {
+            row.seekBar.setProgress(progress);
+            row.lastProgress = progress;
+        }
+        int pct = VolumeHelper.calcPercent(row.min, row.max, cur);
+        if (pct != row.lastPct) {
+            row.percent.setText(pct + "%");
+            row.lastPct = pct;
         }
     }
 }

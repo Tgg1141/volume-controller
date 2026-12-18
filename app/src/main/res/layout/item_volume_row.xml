@@ -17,7 +17,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="صوت الوسائط"
+            android:text="@string/stream_media"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -45,7 +45,7 @@
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="@drawable/bg_circle_btn"
-            android:contentDescription="خفض الصوت"
+            android:contentDescription="@string/desc_vol_down"
             android:padding="8dp"
             android:src="@drawable/ic_remove"
             android:tint="@color/text_primary" />
@@ -65,7 +65,7 @@
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="@drawable/bg_circle_btn"
-            android:contentDescription="رفع الصوت"
+            android:contentDescription="@string/desc_vol_up"
             android:padding="8dp"
             android:src="@drawable/ic_add"
             android:tint="@color/accent" />

@@ -1,9 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">التحكم بالصوت</string>
-    <string name="tile_label">زر الصوت</string>
-    <string name="notif_channel_name">الزر العائم للصوت</string>
-    <string name="notif_channel_desc">إشعار دائم لتشغيل الزر العائم والتحكم في الصوت من أي مكان</string>
-    <string name="notif_title">التحكم بالصوت نشط</string>
-    <string name="notif_text">اضغط لفتح التطبيق أو استخدم الأزرار بالأسفل</string>
+    <string name="app_name">Volume Controller</string>
+    <string name="app_subtitle">Full replacement for volume buttons over any app</string>
+    <string name="tile_label">Volume Button</string>
+
+    <string name="notif_channel_name">Floating Volume Button</string>
+    <string name="notif_channel_desc">Persistent notification to control volume from anywhere</string>
+    <string name="notif_title">Volume Controller is active</string>
+    <string name="notif_text">Tap to open the app or use the buttons below</string>
+    <string name="notif_action_down">Vol -</string>
+    <string name="notif_action_up">Vol +</string>
+    <string name="notif_action_stop">Stop</string>
+
+    <string name="card_overlay_title">Floating Overlay Button</string>
+    <string name="status_running">Running</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="hint_default">Requires permission to display over other apps to work everywhere.</string>
+    <string name="hint_running">The floating button is active. Drag it anywhere or tap it to control volume.</string>
+    <string name="hint_ready">Permission granted. Tap below to start the floating button.</string>
+    <string name="hint_need_perm">Tap below to grant "Display over other apps" permission and start.</string>
+    <string name="btn_start_overlay">Start Floating Button</string>
+    <string name="btn_grant_and_start">Grant Permission &amp; Start</string>
+    <string name="btn_stop_overlay">Stop Floating Button</string>
+    <string name="toast_grant_overlay">Allow the app to display over other apps</string>
+    <string name="toast_overlay_denied">Overlay permission was not granted</string>
+
+    <string name="card_settings_title">Button Style &amp; Settings</string>
+    <string name="mode_bubble">Floating Bubble</string>
+    <string name="mode_pill">Quick (+/-) Bar</string>
+    <string name="label_opacity">Button Opacity</string>
+    <string name="switch_system_ui">Show system volume bar on press</string>
+    <string name="switch_auto_start">Auto-start after device reboot</string>
+
+    <string name="card_streams_title">Direct Volume Control</string>
+    <string name="tip_footer">You can also add the "Volume Button" tile to Quick Settings, or use the buttons in the notification.</string>
+
+    <string name="stream_media">Media Volume</string>
+    <string name="stream_ring">Ring Volume</string>
+    <string name="stream_alarm">Alarm Volume</string>
+    <string name="stream_notification">Notification Volume</string>
+    <string name="stream_voice_call">Call Volume</string>
+    <string name="stream_default">Volume</string>
+
+    <string name="chip_media">Media</string>
+    <string name="chip_ring">Ring</string>
+    <string name="chip_alarm">Alarm</string>
+
+    <string name="action_mute">Mute</string>
+    <string name="action_unmute">Unmute</string>
+    <string name="desc_vol_down">Volume down</string>
+    <string name="desc_vol_up">Volume up</string>
+    <string name="desc_more">More</string>
+    <string name="desc_settings">Settings</string>
+    <string name="desc_close">Collapse</string>
 </resources>

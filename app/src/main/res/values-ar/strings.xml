@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">التحكم بالصوت</string>
+    <string name="app_subtitle">بديل كامل لأزرار الصوت فوق كل التطبيقات</string>
+    <string name="tile_label">زر الصوت</string>
+
+    <string name="notif_channel_name">الزر العائم للصوت</string>
+    <string name="notif_channel_desc">إشعار دائم لتشغيل الزر العائم والتحكم في الصوت من أي مكان</string>
+    <string name="notif_title">التحكم بالصوت نشط</string>
+    <string name="notif_text">اضغط لفتح التطبيق أو استخدم الأزرار بالأسفل</string>
+    <string name="notif_action_down">خفض -</string>
+    <string name="notif_action_up">رفع +</string>
+    <string name="notif_action_stop">إيقاف</string>
+
+    <string name="card_overlay_title">الزر العائم فوق التطبيقات</string>
+    <string name="status_running">يعمل الآن</string>
+    <string name="status_stopped">متوقف</string>
+    <string name="hint_default">يتطلب إذن الظهور فوق التطبيقات الأخرى ليعمل في أي شاشة.</string>
+    <string name="hint_running">الزر العائم ظاهر فوق التطبيقات. اسحبه لأي مكان أو اضغط عليه للتحكم.</string>
+    <string name="hint_ready">الإذن ممنوح وجاهز. اضغط بالأسفل لتشغيل الزر العائم.</string>
+    <string name="hint_need_perm">اضغط بالأسفل لمنح إذن «الظهور فوق التطبيقات الأخرى» ثم التشغيل.</string>
+    <string name="btn_start_overlay">تشغيل الزر العائم</string>
+    <string name="btn_grant_and_start">منح الإذن وتشغيل الزر</string>
+    <string name="btn_stop_overlay">إيقاف الزر العائم</string>
+    <string name="toast_grant_overlay">اسمح للتطبيق بالظهور فوق التطبيقات الأخرى</string>
+    <string name="toast_overlay_denied">لم يتم منح إذن الظهور فوق التطبيقات</string>
+
+    <string name="card_settings_title">شكل الزر العائم والإعدادات</string>
+    <string name="mode_bubble">زر دائري عائم</string>
+    <string name="mode_pill">شريط (+ / -) سريع</string>
+    <string name="label_opacity">شفافية الزر العائم</string>
+    <string name="switch_system_ui">إظهار شريط صوت النظام عند الضغط</string>
+    <string name="switch_auto_start">تشغيل تلقائي بعد إعادة تشغيل الهاتف</string>
+
+    <string name="card_streams_title">التحكم المباشر بجميع الأصوات</string>
+    <string name="tip_footer">يمكنك أيضاً إضافة اختصار «زر الصوت» في لوحة الإعدادات السريعة أعلى الشاشة، أو استخدام أزرار الإشعار الدائم.</string>
+
+    <string name="stream_media">صوت الوسائط</string>
+    <string name="stream_ring">صوت الرنين</string>
+    <string name="stream_alarm">صوت المنبه</string>
+    <string name="stream_notification">صوت الإشعارات</string>
+    <string name="stream_voice_call">صوت المكالمات</string>
+    <string name="stream_default">الصوت</string>
+
+    <string name="chip_media">ميديا</string>
+    <string name="chip_ring">رنين</string>
+    <string name="chip_alarm">منبه</string>
+
+    <string name="action_mute">كتم</string>
+    <string name="action_unmute">إلغاء الكتم</string>
+    <string name="desc_vol_down">خفض الصوت</string>
+    <string name="desc_vol_up">رفع الصوت</string>
+    <string name="desc_more">المزيد</string>
+    <string name="desc_settings">الإعدادات</string>
+    <string name="desc_close">تصغير</string>
+</resources>

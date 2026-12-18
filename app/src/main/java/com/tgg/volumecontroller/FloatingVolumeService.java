@@ -54,21 +54,32 @@ public class FloatingVolumeService extends Service {
     private WindowManager windowManager;
     private Handler handler;
     private int touchSlop;
+    private float density = 1f;
+    private int screenWidth;
+    private int screenHeight;
 
     private View anchorView; // Either bubble or quick pill
     private WindowManager.LayoutParams anchorParams;
     private View panelView;
     private WindowManager.LayoutParams panelParams;
+    private ValueAnimator snapAnimator;
     private boolean isPanelOpen = false;
     private boolean isAnchorOnRight = true;
+    private boolean isPillMode = false;
     private int currentModeHash = 0;
 
-    // Anchor references (pill mode)
-    private TextView pillPct;
-    // Anchor references (bubble mode)
-    private ImageView bubbleIcon;
+    // Cached preferences to avoid repeated SharedPreferences lookups during touch/repeat
+    private int activeStream = AudioManager.STREAM_MUSIC;
+    private boolean showSystemUi = false;
+    private int opacityPercent = 90;
 
-    // Panel references
+    // Anchor references & last rendered state to skip redundant redraws
+    private TextView pillPct;
+    private ImageView bubbleIcon;
+    private int lastAnchorPct = -1;
+    private int lastAnchorMuted = -1; // -1 unset, 0 false, 1 true
+
+    // Panel references & last rendered state
     private ImageView panelIcon;
     private TextView panelTitle;
     private TextView panelPercent;
@@ -78,12 +89,23 @@ public class FloatingVolumeService extends Service {
     private SeekBar panelSeekBar;
     private TextView panelBtnMute;
     private boolean isUserSeeking = false;
+    private int lastPanelStream = -1;
+    private int lastPanelPct = -1;
+    private int lastPanelMuted = -1;
+    private int lastPanelRange = -1;
+    private int lastPanelProgress = -1;
 
     private final Runnable autoCollapseRunnable = this::hidePanel;
 
     private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent != null && "android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) {
+                int changedStream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
+                if (changedStream != -1 && changedStream != activeStream) {
+                    return;
+                }
+            }
             updateAllDisplays();
         }
     };
@@ -117,6 +139,8 @@ public class FloatingVolumeService extends Service {
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         handler = new Handler(Looper.getMainLooper());
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        refreshScreenMetrics();
+        refreshCachedPrefs();
 
         createNotificationChannel();
         startForegroundCompat(buildNotification());
@@ -150,12 +174,10 @@ public class FloatingVolumeService extends Service {
                 stopSelf();
                 return START_NOT_STICKY;
             } else if (ACTION_VOL_UP.equals(action)) {
-                int stream = Prefs.getActiveStream(this);
-                VolumeHelper.adjust(this, stream, 1, Prefs.isShowSystemUi(this));
+                VolumeHelper.adjust(this, activeStream, 1, showSystemUi);
                 updateAllDisplays();
             } else if (ACTION_VOL_DOWN.equals(action)) {
-                int stream = Prefs.getActiveStream(this);
-                VolumeHelper.adjust(this, stream, -1, Prefs.isShowSystemUi(this));
+                VolumeHelper.adjust(this, activeStream, -1, showSystemUi);
                 updateAllDisplays();
             } else if (ACTION_UPDATE_SETTINGS.equals(action)) {
                 if (!Settings.canDrawOverlays(this)) {
@@ -163,6 +185,7 @@ public class FloatingVolumeService extends Service {
                     stopSelf();
                     return START_NOT_STICKY;
                 }
+                refreshCachedPrefs();
                 int modeHash = Prefs.getMode(this).hashCode();
                 if (anchorView == null || modeHash != currentModeHash) {
                     hidePanel();
@@ -179,14 +202,14 @@ public class FloatingVolumeService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        refreshScreenMetrics();
         if (anchorView != null && anchorParams != null) {
-            DisplayMetrics dm = getScreenMetrics();
-            anchorView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-            int viewW = anchorView.getMeasuredWidth();
-            int viewH = anchorView.getMeasuredHeight();
-            int maxY = Math.max(dp(24), dm.heightPixels - viewH - dp(24));
+            cancelSnapAnimator();
+            int viewW = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
+            int viewH = anchorView.getHeight() > 0 ? anchorView.getHeight() : dp(54);
+            int maxY = Math.max(dp(24), screenHeight - viewH - dp(24));
             anchorParams.y = Math.max(dp(24), Math.min(maxY, anchorParams.y));
-            anchorParams.x = isAnchorOnRight ? Math.max(0, dm.widthPixels - viewW - dp(4)) : dp(4);
+            anchorParams.x = isAnchorOnRight ? Math.max(0, screenWidth - viewW - dp(4)) : dp(4);
             updateViewSafe(anchorView, anchorParams);
             if (isPanelOpen) {
                 positionPanelNextToAnchor();
@@ -197,6 +220,7 @@ public class FloatingVolumeService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
+        cancelSnapAnimator();
         handler.removeCallbacksAndMessages(null);
         hidePanel();
         removeViewSafe(anchorView);
@@ -259,11 +283,11 @@ public class FloatingVolumeService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 3, stopIntent, piFlags);
 
         Notification.Action downAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_remove), "خفض -", downPi).build();
+                Icon.createWithResource(this, R.drawable.ic_remove), getString(R.string.notif_action_down), downPi).build();
         Notification.Action upAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_add), "رفع +", upPi).build();
+                Icon.createWithResource(this, R.drawable.ic_add), getString(R.string.notif_action_up), upPi).build();
         Notification.Action stopAction = new Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_close), "إيقاف", stopPi).build();
+                Icon.createWithResource(this, R.drawable.ic_close), getString(R.string.notif_action_stop), stopPi).build();
 
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_volume_up)
@@ -280,26 +304,29 @@ public class FloatingVolumeService extends Service {
 
     @SuppressLint("InflateParams")
     private void setupAnchorView() {
+        cancelSnapAnimator();
         removeViewSafe(anchorView);
         anchorView = null;
         pillPct = null;
         bubbleIcon = null;
+        lastAnchorPct = -1;
+        lastAnchorMuted = -1;
 
         String mode = Prefs.getMode(this);
         currentModeHash = mode.hashCode();
         LayoutInflater inflater = LayoutInflater.from(this);
-        boolean isPill = Prefs.MODE_PILL.equals(mode);
+        isPillMode = Prefs.MODE_PILL.equals(mode);
 
-        anchorView = inflater.inflate(isPill ? R.layout.overlay_pill : R.layout.overlay_bubble, null);
+        anchorView = inflater.inflate(isPillMode ? R.layout.overlay_pill : R.layout.overlay_bubble, null);
         anchorView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
         int estW = anchorView.getMeasuredWidth() > 0 ? anchorView.getMeasuredWidth() : dp(54);
         int estH = anchorView.getMeasuredHeight() > 0 ? anchorView.getMeasuredHeight() : dp(54);
 
-        DisplayMetrics dm = getScreenMetrics();
+        refreshScreenMetrics();
         isAnchorOnRight = Prefs.isOnRight(this);
-        int defaultY = Math.max(dp(80), (dm.heightPixels - estH) / 2);
+        int defaultY = Math.max(dp(80), (screenHeight - estH) / 2);
         int savedY = Prefs.getPosY(this, defaultY);
-        int maxY = Math.max(dp(24), dm.heightPixels - estH - dp(24));
+        int maxY = Math.max(dp(24), screenHeight - estH - dp(24));
 
         anchorParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -311,10 +338,10 @@ public class FloatingVolumeService extends Service {
         );
         // Use LEFT (not START) so rawX matches x even in RTL Arabic locales.
         anchorParams.gravity = Gravity.TOP | Gravity.LEFT;
-        anchorParams.x = isAnchorOnRight ? Math.max(0, dm.widthPixels - estW - dp(4)) : dp(4);
+        anchorParams.x = isAnchorOnRight ? Math.max(0, screenWidth - estW - dp(4)) : dp(4);
         anchorParams.y = Math.max(dp(24), Math.min(maxY, savedY));
 
-        if (isPill) {
+        if (isPillMode) {
             pillPct = anchorView.findViewById(R.id.pill_pct);
             ImageButton btnUp = anchorView.findViewById(R.id.pill_btn_up);
             ImageButton btnDown = anchorView.findViewById(R.id.pill_btn_down);
@@ -336,9 +363,34 @@ public class FloatingVolumeService extends Service {
     }
 
     private void applyOpacity() {
-        float alpha = Prefs.getOpacityPercent(this) / 100f;
-        if (anchorView != null) {
+        float alpha = opacityPercent / 100f;
+        if (anchorView != null && anchorView.getAlpha() != alpha) {
             anchorView.setAlpha(alpha);
+        }
+    }
+
+    private void refreshCachedPrefs() {
+        activeStream = Prefs.getActiveStream(this);
+        showSystemUi = Prefs.isShowSystemUi(this);
+        opacityPercent = Prefs.getOpacityPercent(this);
+    }
+
+    private void refreshScreenMetrics() {
+        DisplayMetrics dm = new DisplayMetrics();
+        if (windowManager != null) {
+            windowManager.getDefaultDisplay().getMetrics(dm);
+        } else {
+            dm = getResources().getDisplayMetrics();
+        }
+        screenWidth = dm.widthPixels;
+        screenHeight = dm.heightPixels;
+        density = dm.density > 0f ? dm.density : 1f;
+    }
+
+    private void cancelSnapAnimator() {
+        if (snapAnimator != null) {
+            snapAnimator.cancel();
+            snapAnimator = null;
         }
     }
 
@@ -354,6 +406,7 @@ public class FloatingVolumeService extends Service {
                 if (anchorView == null || anchorParams == null) return false;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        cancelSnapAnimator();
                         startX = anchorParams.x;
                         startY = anchorParams.y;
                         touchX = event.getRawX();
@@ -371,12 +424,15 @@ public class FloatingVolumeService extends Service {
                             }
                         }
                         if (dragged) {
-                            DisplayMetrics dm = getScreenMetrics();
                             int w = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
                             int h = anchorView.getHeight() > 0 ? anchorView.getHeight() : dp(54);
-                            anchorParams.x = Math.max(0, Math.min(dm.widthPixels - w, startX + dx));
-                            anchorParams.y = Math.max(dp(24), Math.min(dm.heightPixels - h - dp(24), startY + dy));
-                            updateViewSafe(anchorView, anchorParams);
+                            int newX = Math.max(0, Math.min(screenWidth - w, startX + dx));
+                            int newY = Math.max(dp(24), Math.min(screenHeight - h - dp(24), startY + dy));
+                            if (newX != anchorParams.x || newY != anchorParams.y) {
+                                anchorParams.x = newX;
+                                anchorParams.y = newY;
+                                updateViewSafe(anchorView, anchorParams);
+                            }
                         }
                         return true;
 
@@ -431,31 +487,35 @@ public class FloatingVolumeService extends Service {
     }
 
     private void stepActiveStream(int delta) {
-        int stream = Prefs.getActiveStream(this);
-        VolumeHelper.adjust(this, stream, delta, Prefs.isShowSystemUi(this));
+        VolumeHelper.adjust(this, activeStream, delta, showSystemUi);
         updateAllDisplays();
         resetAutoCollapse();
     }
 
     private void snapAnchorToEdge() {
         if (anchorView == null || anchorParams == null) return;
-        DisplayMetrics dm = getScreenMetrics();
+        cancelSnapAnimator();
         int w = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
         int fromX = anchorParams.x;
-        boolean toRight = (fromX + w / 2) >= (dm.widthPixels / 2);
+        boolean toRight = (fromX + w / 2) >= (screenWidth / 2);
         isAnchorOnRight = toRight;
-        int targetX = toRight ? Math.max(0, dm.widthPixels - w - dp(4)) : dp(4);
+        int targetX = toRight ? Math.max(0, screenWidth - w - dp(4)) : dp(4);
         Prefs.savePosition(this, anchorParams.y, isAnchorOnRight);
 
-        ValueAnimator animator = ValueAnimator.ofInt(fromX, targetX);
-        animator.setDuration(180);
-        animator.setInterpolator(new DecelerateInterpolator());
-        animator.addUpdateListener(anim -> {
+        if (fromX == targetX) return;
+
+        snapAnimator = ValueAnimator.ofInt(fromX, targetX);
+        snapAnimator.setDuration(160);
+        snapAnimator.setInterpolator(new DecelerateInterpolator());
+        snapAnimator.addUpdateListener(anim -> {
             if (anchorView == null || anchorParams == null) return;
-            anchorParams.x = (int) anim.getAnimatedValue();
-            updateViewSafe(anchorView, anchorParams);
+            int nextX = (int) anim.getAnimatedValue();
+            if (nextX != anchorParams.x) {
+                anchorParams.x = nextX;
+                updateViewSafe(anchorView, anchorParams);
+            }
         });
-        animator.start();
+        snapAnimator.start();
     }
 
     private void togglePanel() {
@@ -498,9 +558,8 @@ public class FloatingVolumeService extends Service {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (!fromUser) return;
-                int stream = Prefs.getActiveStream(FloatingVolumeService.this);
-                int min = VolumeHelper.getMin(FloatingVolumeService.this, stream);
-                VolumeHelper.setVolume(FloatingVolumeService.this, stream, min + progress, false);
+                int min = VolumeHelper.getMin(FloatingVolumeService.this, activeStream);
+                VolumeHelper.setVolume(FloatingVolumeService.this, activeStream, min + progress, false);
                 updateAllDisplays();
                 resetAutoCollapse();
             }
@@ -519,8 +578,7 @@ public class FloatingVolumeService extends Service {
         });
 
         panelBtnMute.setOnClickListener(v -> {
-            int stream = Prefs.getActiveStream(this);
-            VolumeHelper.toggleMute(this, stream, Prefs.isShowSystemUi(this));
+            VolumeHelper.toggleMute(this, activeStream, showSystemUi);
             updateAllDisplays();
             resetAutoCollapse();
         });
@@ -545,6 +603,7 @@ public class FloatingVolumeService extends Service {
         panelParams.gravity = Gravity.TOP | Gravity.LEFT;
 
         isPanelOpen = true;
+        resetPanelRenderCache();
         updateAllDisplays();
         positionPanelNextToAnchor();
         addViewSafe(panelView, panelParams);
@@ -553,7 +612,6 @@ public class FloatingVolumeService extends Service {
 
     private void positionPanelNextToAnchor() {
         if (panelView == null || panelParams == null || anchorView == null || anchorParams == null) return;
-        DisplayMetrics dm = getScreenMetrics();
         int panelW = dp(250);
         panelView.measure(
                 View.MeasureSpec.makeMeasureSpec(panelW, View.MeasureSpec.EXACTLY),
@@ -566,15 +624,23 @@ public class FloatingVolumeService extends Service {
         if (isAnchorOnRight) {
             panelParams.x = Math.max(dp(8), anchorParams.x - panelW - dp(8));
         } else {
-            panelParams.x = Math.min(dm.widthPixels - panelW - dp(8), anchorParams.x + anchorW + dp(8));
+            panelParams.x = Math.min(screenWidth - panelW - dp(8), anchorParams.x + anchorW + dp(8));
         }
 
         int centeredY = anchorParams.y + (anchorH / 2) - (panelH / 2);
-        panelParams.y = Math.max(dp(32), Math.min(dm.heightPixels - panelH - dp(32), centeredY));
+        panelParams.y = Math.max(dp(32), Math.min(screenHeight - panelH - dp(32), centeredY));
 
         if (panelView.isAttachedToWindow()) {
             updateViewSafe(panelView, panelParams);
         }
+    }
+
+    private void resetPanelRenderCache() {
+        lastPanelStream = -1;
+        lastPanelPct = -1;
+        lastPanelMuted = -1;
+        lastPanelRange = -1;
+        lastPanelProgress = -1;
     }
 
     private void hidePanel() {
@@ -592,6 +658,7 @@ public class FloatingVolumeService extends Service {
         chipAlarm = null;
         panelSeekBar = null;
         panelBtnMute = null;
+        resetPanelRenderCache();
         isPanelOpen = false;
     }
 
@@ -602,54 +669,62 @@ public class FloatingVolumeService extends Service {
     }
 
     private void selectStream(int stream) {
+        if (stream == activeStream) {
+            resetAutoCollapse();
+            return;
+        }
+        activeStream = stream;
         Prefs.setActiveStream(this, stream);
         updateAllDisplays();
         resetAutoCollapse();
     }
 
     private void updateAllDisplays() {
-        int stream = Prefs.getActiveStream(this);
-        int pct = VolumeHelper.getPercent(this, stream);
-        boolean muted = VolumeHelper.isMuted(this, stream);
+        VolumeHelper.StreamState state = VolumeHelper.getState(this, activeStream);
+        int mutedFlag = state.muted ? 1 : 0;
 
-        if (pillPct != null) {
-            pillPct.setText(pct + "%");
+        if (pillPct != null && state.percent != lastAnchorPct) {
+            pillPct.setText(state.percent + "%");
+            lastAnchorPct = state.percent;
         }
-        if (bubbleIcon != null) {
-            bubbleIcon.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+        if (bubbleIcon != null && mutedFlag != lastAnchorMuted) {
+            bubbleIcon.setImageResource(state.muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+            lastAnchorMuted = mutedFlag;
         }
 
         if (isPanelOpen && panelView != null) {
-            panelIcon.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
-            panelTitle.setText(VolumeHelper.getStreamLabel(stream));
-            panelPercent.setText(pct + "%");
-
-            chipMedia.setBackgroundResource(stream == AudioManager.STREAM_MUSIC
-                    ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
-            chipRing.setBackgroundResource(stream == AudioManager.STREAM_RING
-                    ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
-            chipAlarm.setBackgroundResource(stream == AudioManager.STREAM_ALARM
-                    ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
-
-            int min = VolumeHelper.getMin(this, stream);
-            int max = VolumeHelper.getMax(this, stream);
-            int cur = VolumeHelper.getCurrent(this, stream);
-            if (!isUserSeeking) {
-                panelSeekBar.setMax(Math.max(1, max - min));
-                panelSeekBar.setProgress(Math.max(0, cur - min));
+            if (mutedFlag != lastPanelMuted) {
+                panelIcon.setImageResource(state.muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+                panelBtnMute.setText(getString(state.muted ? R.string.action_unmute : R.string.action_mute));
+                lastPanelMuted = mutedFlag;
             }
-            panelBtnMute.setText(muted ? "إلغاء الكتم" : "كتم");
+            if (state.stream != lastPanelStream) {
+                panelTitle.setText(VolumeHelper.getStreamLabel(this, state.stream));
+                chipMedia.setBackgroundResource(state.stream == AudioManager.STREAM_MUSIC
+                        ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+                chipRing.setBackgroundResource(state.stream == AudioManager.STREAM_RING
+                        ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+                chipAlarm.setBackgroundResource(state.stream == AudioManager.STREAM_ALARM
+                        ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
+                lastPanelStream = state.stream;
+            }
+            if (state.percent != lastPanelPct) {
+                panelPercent.setText(state.percent + "%");
+                lastPanelPct = state.percent;
+            }
+            if (!isUserSeeking) {
+                int range = Math.max(1, state.max - state.min);
+                int progress = Math.max(0, state.current - state.min);
+                if (range != lastPanelRange) {
+                    panelSeekBar.setMax(range);
+                    lastPanelRange = range;
+                }
+                if (progress != lastPanelProgress) {
+                    panelSeekBar.setProgress(progress);
+                    lastPanelProgress = progress;
+                }
+            }
         }
-    }
-
-    private DisplayMetrics getScreenMetrics() {
-        DisplayMetrics dm = new DisplayMetrics();
-        if (windowManager != null) {
-            windowManager.getDefaultDisplay().getMetrics(dm);
-        } else {
-            dm = getResources().getDisplayMetrics();
-        }
-        return dm;
     }
 
     private void addViewSafe(View view, WindowManager.LayoutParams params) {
@@ -681,6 +756,6 @@ public class FloatingVolumeService extends Service {
     }
 
     private int dp(int dp) {
-        return Math.round(dp * getResources().getDisplayMetrics().density);
+        return Math.round(dp * density);
     }
 }
