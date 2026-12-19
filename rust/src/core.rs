@@ -32,6 +32,7 @@ pub struct FloatingRuntime {
     pub drag: DragState,
     pub on_right: bool,
     pub hidden: bool,
+    pub top_slider: bool,
 }
 impl Default for FloatingRuntime {
     fn default() -> Self {
@@ -54,6 +55,7 @@ impl Default for FloatingRuntime {
             drag: DragState::default(),
             on_right: true,
             hidden: false,
+            top_slider: false,
         }
     }
 }
@@ -224,10 +226,14 @@ pub fn reveal(c: &mut AppCore) -> (i32, i32, bool) {
     } else {
         floating::dp(f.density, 54)
     };
-    let x = floating::anchor_target_x(f.pill_mode, f.on_right, false, w, f.screen_w, f.density);
+    let x = if f.top_slider {
+        floating::top_slider_target_x(w, f.screen_w)
+    } else {
+        floating::anchor_target_x(f.pill_mode, f.on_right, false, w, f.screen_w, f.density)
+    };
     f.hidden = false;
     f.anchor_x = x;
-    c.prefs.save_position(f.anchor_y, f.on_right, false);
+    c.prefs.save_position(f.anchor_y, f.on_right, false, f.top_slider);
     (from, x, from != x)
 }
 
@@ -255,17 +261,15 @@ pub fn floating_init(
     }
     f.on_right = c.prefs.is_on_right();
     f.hidden = c.prefs.is_hidden();
+    f.top_slider = c.prefs.is_top_slider();
     let default = floating::default_y(screen_h, view_h, f.density);
     let saved = c.prefs.get_pos_y(default);
-    f.anchor_y = floating::initial_y(screen_h, view_h, f.density, saved);
-    f.anchor_x = floating::anchor_target_x(
-        f.pill_mode,
-        f.on_right,
-        f.hidden,
-        view_w,
-        screen_w,
-        f.density,
-    );
+    f.anchor_y = if f.top_slider {
+        floating::dp(f.density, floating::MIN_Y_DP)
+    } else {
+        floating::initial_y(screen_h, view_h, f.density, saved)
+    };
+    f.anchor_x = anchor_target_x(f, view_w);
     f.state = FloatingState::new();
     f.state.active_stream = f.active_stream;
     f.state.boost_percent = f.boost_percent;
@@ -296,15 +300,8 @@ pub fn floating_config(
     f.anchor_h = view_h;
     let min = floating::dp(f.density, floating::MIN_Y_DP);
     let max = (screen_h - view_h - min).max(min);
-    f.anchor_y = f.anchor_y.clamp(min, max);
-    f.anchor_x = floating::anchor_target_x(
-        f.pill_mode,
-        f.on_right,
-        f.hidden,
-        view_w,
-        screen_w,
-        f.density,
-    );
+    f.anchor_y = if f.top_slider { min } else { f.anchor_y.clamp(min, max) };
+    f.anchor_x = anchor_target_x(f, view_w);
     vec![f.anchor_x, f.anchor_y, f.hidden as i32, f.on_right as i32]
 }
 pub fn floating_touch_move(
@@ -356,37 +353,28 @@ pub fn floating_touch_end(
     f.anchor_w = view_w;
     f.anchor_h = view_h;
     let dragged = f.drag.dragged;
-    let mut out = vec![0, 0, 0, 0];
+    let mut out = vec![0, 0, 0, 0, f.top_slider as i32];
     if dragged {
         let from = f.anchor_x;
         let snap = floating::snap_decision(from, raw_x, view_w, f.screen_w, f.density);
         f.on_right = snap.on_right;
         f.hidden = snap.hidden;
-        let to = floating::anchor_target_x(
-            f.pill_mode,
-            f.on_right,
-            f.hidden,
-            view_w,
-            f.screen_w,
-            f.density,
-        );
+        let top_zone = floating::dp(f.density, floating::TOP_SLIDER_ZONE_DP);
+        f.top_slider = !f.hidden && f.anchor_y <= top_zone;
+        if f.top_slider {
+            f.anchor_y = floating::dp(f.density, floating::MIN_Y_DP);
+        }
+        let to = anchor_target_x(f, view_w);
         f.anchor_x = to;
-        c.prefs.save_position(f.anchor_y, f.on_right, f.hidden);
-        out = vec![(from != to) as i32, from, to, 0];
+        c.prefs.save_position(f.anchor_y, f.on_right, f.hidden, f.top_slider);
+        out = vec![(from != to) as i32, from, to, 0, f.top_slider as i32];
     } else if is_up && f.hidden {
         let from = f.anchor_x;
-        let to = floating::anchor_target_x(
-            f.pill_mode,
-            f.on_right,
-            false,
-            view_w,
-            f.screen_w,
-            f.density,
-        );
         f.hidden = false;
+        let to = anchor_target_x(f, view_w);
         f.anchor_x = to;
-        c.prefs.save_position(f.anchor_y, f.on_right, false);
-        out = vec![(from != to) as i32, from, to, 0];
+        c.prefs.save_position(f.anchor_y, f.on_right, false, f.top_slider);
+        out = vec![(from != to) as i32, from, to, 0, f.top_slider as i32];
     } else if is_up && has_click {
         out[3] = 1;
     }
@@ -402,6 +390,28 @@ pub fn floating_toggle(c: &mut AppCore) -> Vec<i32> {
     } else {
         vec![2, 0, 0]
     }
+}
+pub fn floating_hide(c: &mut AppCore) -> Vec<i32> {
+    let f = &mut c.floating;
+    if f.hidden {
+        return vec![0, f.anchor_x, f.anchor_x];
+    }
+    let from = f.anchor_x;
+    f.hidden = true;
+    let to = floating::anchor_target_x(
+        f.pill_mode,
+        f.on_right,
+        true,
+        f.anchor_w,
+        f.screen_w,
+        f.density,
+    );
+    f.anchor_x = to;
+    c.prefs.save_position(f.anchor_y, f.on_right, true, f.top_slider);
+    vec![(from != to) as i32, from, to]
+}
+pub fn floating_is_top_slider(c: &AppCore) -> bool {
+    c.prefs.is_top_slider()
 }
 pub fn floating_anchor_button(c: &mut AppCore, is_up: bool) -> Vec<i32> {
     if !c.floating.hidden {
@@ -452,6 +462,21 @@ pub fn floating_panel_position(
         f.on_right, f.anchor_x, f.anchor_y, anchor_w, anchor_h, panel_w, panel_h, f.screen_w,
         f.screen_h, f.density,
     )
+}
+
+fn anchor_target_x(f: &FloatingRuntime, view_w: i32) -> i32 {
+    if f.top_slider && !f.hidden {
+        floating::top_slider_target_x(view_w, f.screen_w)
+    } else {
+        floating::anchor_target_x(
+            f.pill_mode,
+            f.on_right,
+            f.hidden,
+            view_w,
+            f.screen_w,
+            f.density,
+        )
+    }
 }
 
 #[cfg(test)]

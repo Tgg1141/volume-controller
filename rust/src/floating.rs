@@ -11,6 +11,7 @@ pub const EDGE_TOUCH_ZONE_DP: i32 = 20;
 pub const PEEK_PILL_DP: i32 = 14;
 pub const PEEK_BUBBLE_DP: i32 = 16;
 pub const MIN_Y_DP: i32 = 24;
+pub const TOP_SLIDER_ZONE_DP: i32 = 48;
 pub const DEFAULT_Y_DP: i32 = 80;
 pub const PANEL_MIN_EDGE_DP: i32 = 8;
 pub const PANEL_MIN_Y_DP: i32 = 32;
@@ -53,6 +54,9 @@ pub fn anchor_target_x(
     } else {
         dp(density, 4)
     }
+}
+pub fn top_slider_target_x(view_w: i32, screen_w: i32) -> i32 {
+    ((screen_w - view_w) / 2).max(0)
 }
 pub fn initial_y(screen_h: i32, view_h: i32, density: f32, saved_y: i32) -> i32 {
     let min = dp(density, MIN_Y_DP);

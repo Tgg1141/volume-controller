@@ -58,17 +58,29 @@ public class FloatingVolumeService extends Service {
   private float density = 1f;
   private int screenWidth;
   private int screenHeight;
+  private int topSliderWidth;
 
-  private View anchorView; // Either bubble or quick pill
+  private View anchorView; // Bubble, quick pill, or top slider
   private WindowManager.LayoutParams anchorParams;
   private View panelView;
   private WindowManager.LayoutParams panelParams;
   private ValueAnimator snapAnimator;
   private boolean isPillMode = false;
+  private boolean topSliderMode = false;
+  private boolean topSeeking = false;
+  private Runnable pendingAnchorTap;
+  private long pendingAnchorTapTime;
+  private float pendingAnchorTapX;
+  private float pendingAnchorTapY;
+  private boolean secondTapCandidate;
 
   // Platform view references; Rust owns render caches.
   private TextView pillPct;
   private ImageView bubbleIcon;
+  private ImageView topSliderIcon;
+  private TextView topSliderTitle;
+  private TextView topSliderPercent;
+  private SeekBar topSliderSeekBar;
 
   // Platform panel view references.
   private ImageView panelIcon;
@@ -197,10 +209,15 @@ public class FloatingVolumeService extends Service {
     refreshScreenMetrics();
     if (anchorView != null && anchorParams != null) {
       cancelSnapAnimator();
-      int viewW = anchorView.getWidth() > 0 ? anchorView.getWidth()
-                                            : NativeBridge.nativeFloatingFallbackAnchorSize();
+      int viewW = topSliderMode ? topSliderWidth
+          : (anchorView.getWidth() > 0 ? anchorView.getWidth()
+                                      : NativeBridge.nativeFloatingFallbackAnchorSize());
       int viewH = anchorView.getHeight() > 0 ? anchorView.getHeight()
                                              : NativeBridge.nativeFloatingFallbackAnchorSize();
+      if (topSliderMode) {
+        anchorParams.width = topSliderWidth;
+        updateViewSafe(anchorView, anchorParams);
+      }
       int[] position =
           NativeBridge.nativeFloatingOnConfigChanged(screenWidth, screenHeight, viewW, viewH);
       anchorParams.x = position[NativeBridge.COORD_X];
@@ -220,6 +237,10 @@ public class FloatingVolumeService extends Service {
     hidePanel();
     removeViewSafe(anchorView);
     anchorView = null;
+    topSliderSeekBar = null;
+    topSliderPercent = null;
+    topSliderTitle = null;
+    topSliderIcon = null;
     try {
       unregisterReceiver(volumeReceiver);
     } catch (Exception ignored) {
@@ -307,26 +328,45 @@ public class FloatingVolumeService extends Service {
   @SuppressLint("InflateParams")
   private void setupAnchorView() {
     cancelSnapAnimator();
+    if (pendingAnchorTap != null) {
+      handler.removeCallbacks(pendingAnchorTap);
+      pendingAnchorTap = null;
+    }
+    secondTapCandidate = false;
+    topSeeking = false;
     removeViewSafe(anchorView);
     anchorView = null;
     pillPct = null;
     bubbleIcon = null;
+    topSliderSeekBar = null;
+    topSliderPercent = null;
+    topSliderTitle = null;
+    topSliderIcon = null;
     String mode = NativeBridge.nativeGetMode();
     LayoutInflater inflater = LayoutInflater.from(this);
     isPillMode = "pill".equals(mode);
+    topSliderMode = NativeBridge.nativeFloatingIsTopSlider();
 
-    anchorView =
-        inflater.inflate(isPillMode ? R.layout.overlay_pill : R.layout.overlay_bubble, null);
-    anchorView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+    refreshScreenMetrics();
+    int layout = topSliderMode ? R.layout.overlay_top_slider
+        : (isPillMode ? R.layout.overlay_pill : R.layout.overlay_bubble);
+    anchorView = inflater.inflate(layout, null);
+    if (topSliderMode) {
+      topSliderWidth = calculateTopSliderWidth();
+      anchorView.measure(View.MeasureSpec.makeMeasureSpec(topSliderWidth, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.UNSPECIFIED);
+    } else {
+      anchorView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+    }
     int estW = anchorView.getMeasuredWidth() > 0 ? anchorView.getMeasuredWidth()
                                                  : NativeBridge.nativeFloatingFallbackAnchorSize();
     int estH = anchorView.getMeasuredHeight() > 0 ? anchorView.getMeasuredHeight()
                                                   : NativeBridge.nativeFloatingFallbackAnchorSize();
 
-    refreshScreenMetrics();
     int[] init = NativeBridge.nativeFloatingInit(screenWidth, screenHeight, density, estW, estH);
 
-    anchorParams = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
+    anchorParams = new WindowManager.LayoutParams(
+        topSliderMode ? topSliderWidth : WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -338,7 +378,35 @@ public class FloatingVolumeService extends Service {
     anchorParams.x = init[NativeBridge.COORD_X];
     anchorParams.y = init[NativeBridge.COORD_Y];
 
-    if (isPillMode) {
+    if (topSliderMode) {
+      topSliderIcon = anchorView.findViewById(R.id.top_slider_icon);
+      topSliderTitle = anchorView.findViewById(R.id.top_slider_title);
+      topSliderPercent = anchorView.findViewById(R.id.top_slider_percent);
+      topSliderSeekBar = anchorView.findViewById(R.id.top_slider_seekbar);
+      topSliderSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        @Override
+        public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+          if (!fromUser)
+            return;
+          NativeBridge.nativeFloatingPanelSeekChanged(progress);
+          updateAllDisplays();
+        }
+
+        @Override
+        public void onStartTrackingTouch(SeekBar seekBar) {
+          topSeeking = true;
+          NativeBridge.nativeFloatingSeekTracking(true);
+        }
+
+        @Override
+        public void onStopTrackingTouch(SeekBar seekBar) {
+          topSeeking = false;
+          NativeBridge.nativeFloatingSeekTracking(false);
+          updateAllDisplays();
+        }
+      });
+      attachDragListener(anchorView, this::togglePanel);
+    } else if (isPillMode) {
       pillPct = anchorView.findViewById(R.id.pill_pct);
       ImageButton btnUp = anchorView.findViewById(R.id.pill_btn_up);
       ImageButton btnDown = anchorView.findViewById(R.id.pill_btn_down);
@@ -390,6 +458,13 @@ public class FloatingVolumeService extends Service {
     screenWidth = dm.widthPixels;
     screenHeight = dm.heightPixels;
     density = dm.density > 0f ? dm.density : 1f;
+    topSliderWidth = calculateTopSliderWidth();
+  }
+
+  private int calculateTopSliderWidth() {
+    int margin = Math.round(24 * density);
+    int maxWidth = Math.round(520 * density);
+    return Math.max(1, Math.min(Math.max(1, screenWidth - margin), maxWidth));
   }
 
   private void cancelSnapAnimator() {
@@ -407,13 +482,33 @@ public class FloatingVolumeService extends Service {
         if (anchorView == null || anchorParams == null)
           return false;
         switch (event.getActionMasked()) {
-          case MotionEvent.ACTION_DOWN:
+          case MotionEvent.ACTION_DOWN: {
+            long eventTime = event.getEventTime();
+            float tapDx = event.getRawX() - pendingAnchorTapX;
+            float tapDy = event.getRawY() - pendingAnchorTapY;
+            boolean isDoubleTap = pendingAnchorTap != null
+                && eventTime - pendingAnchorTapTime <= ViewConfiguration.getDoubleTapTimeout()
+                && tapDx * tapDx + tapDy * tapDy <= touchSlop * touchSlop * 16f;
+            if (isDoubleTap) {
+              handler.removeCallbacks(pendingAnchorTap);
+              pendingAnchorTap = null;
+              secondTapCandidate = true;
+            } else {
+              if (pendingAnchorTap != null) {
+                handler.removeCallbacks(pendingAnchorTap);
+                Runnable priorTap = pendingAnchorTap;
+                pendingAnchorTap = null;
+                priorTap.run();
+              }
+              secondTapCandidate = false;
+            }
             cancelSnapAnimator();
             NativeBridge.nativeFloatingTouchDown(
                 event.getRawX(), event.getRawY(), anchorParams.x, anchorParams.y);
             return true;
+          }
 
-          case MotionEvent.ACTION_MOVE:
+          case MotionEvent.ACTION_MOVE: {
             int w = anchorView.getWidth() > 0 ? anchorView.getWidth()
                                               : NativeBridge.nativeFloatingFallbackAnchorSize();
             int h = anchorView.getHeight() > 0 ? anchorView.getHeight()
@@ -429,26 +524,66 @@ public class FloatingVolumeService extends Service {
               updateViewSafe(anchorView, anchorParams);
             }
             return true;
+          }
 
           case MotionEvent.ACTION_UP:
-          case MotionEvent.ACTION_CANCEL:
+          case MotionEvent.ACTION_CANCEL: {
             int width = anchorView.getWidth() > 0 ? anchorView.getWidth()
                                                   : NativeBridge.nativeFloatingFallbackAnchorSize();
             int height = anchorView.getHeight() > 0
                 ? anchorView.getHeight()
                 : NativeBridge.nativeFloatingFallbackAnchorSize();
             int[] end = NativeBridge.nativeFloatingTouchEnd(event.getRawX(), width, height,
-                event.getActionMasked() == MotionEvent.ACTION_UP, onClick != null);
+                event.getActionMasked() == MotionEvent.ACTION_UP, true);
+            boolean finishedDoubleTap = secondTapCandidate;
+            secondTapCandidate = false;
+            if (end[NativeBridge.END_CLICK] != 0) {
+              if (finishedDoubleTap) {
+                hideAnchor();
+              } else {
+                scheduleAnchorTap(onClick, event.getEventTime(), event.getRawX(), event.getRawY());
+              }
+            }
+            if (end.length > NativeBridge.END_TOP_SLIDER
+                && (end[NativeBridge.END_TOP_SLIDER] != 0) != topSliderMode) {
+              setupAnchorView();
+              return true;
+            }
             applyOpacity();
             if (end[NativeBridge.END_ANIMATE] != 0)
               animateAnchorX(end[NativeBridge.END_FROM], end[NativeBridge.END_TO]);
-            if (end[NativeBridge.END_CLICK] != 0 && onClick != null)
-              onClick.run();
             return true;
+          }
         }
         return false;
       }
     });
+  }
+
+  private void scheduleAnchorTap(Runnable onClick, long eventTime, float rawX, float rawY) {
+    pendingAnchorTapTime = eventTime;
+    pendingAnchorTapX = rawX;
+    pendingAnchorTapY = rawY;
+    Runnable tap = new Runnable() {
+      @Override
+      public void run() {
+        if (pendingAnchorTap == this)
+          pendingAnchorTap = null;
+        if (onClick != null)
+          onClick.run();
+      }
+    };
+    pendingAnchorTap = tap;
+    handler.postDelayed(tap, ViewConfiguration.getDoubleTapTimeout());
+  }
+
+  private void hideAnchor() {
+    if (NativeBridge.nativeFloatingIsPanelOpen())
+      hidePanel();
+    int[] result = NativeBridge.nativeFloatingHide();
+    applyOpacity();
+    if (result[0] != 0)
+      animateAnchorX(result[1], result[2]);
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -723,6 +858,17 @@ public class FloatingVolumeService extends Service {
       bubbleIcon.setImageResource(NativeBridge.nativeFloatingCurrentMuted()
               ? R.drawable.ic_volume_off
               : R.drawable.ic_volume_up);
+    if (topSliderSeekBar != null) {
+      boolean muted = NativeBridge.nativeFloatingCurrentMuted();
+      topSliderIcon.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+      topSliderTitle.setText(UiRes.streamLabelRes(
+          NativeBridge.nativeStreamLabelCode(NativeBridge.nativeFloatingCurrentStream())));
+      topSliderPercent.setText(
+          NativeBridge.nativeFormatPercent(NativeBridge.nativeFloatingCurrentPct()));
+      topSliderSeekBar.setMax(NativeBridge.nativeFloatingCurrentRange());
+      if (!topSeeking)
+        topSliderSeekBar.setProgress(NativeBridge.nativeFloatingCurrentProgress());
+    }
     if (panelView == null || !NativeBridge.nativeFloatingIsPanelOpen())
       return;
     if ((updates & NativeBridge.UPDATE_PANEL_MUTED) != 0) {

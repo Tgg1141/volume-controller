@@ -74,6 +74,8 @@ public final class NativeBridge {
       float rawX, float rawY, int viewW, int viewH, float touchSlop);
   public static native int[] nativeFloatingTouchEnd(
       float rawX, int viewW, int viewH, boolean isUp, boolean hasClickListener);
+  public static native boolean nativeFloatingIsTopSlider();
+  public static native int[] nativeFloatingHide();
   public static native int[] nativeFloatingToggle();
   public static native int[] nativeFloatingAnchorButtonTouch(boolean isUp);
   public static native void nativeFloatingStepActiveStream(int delta);
@@ -116,6 +118,7 @@ public final class NativeBridge {
   public static final int TOUCH_DRAGGED = 0, TOUCH_DRAG_STARTED = 1, TOUCH_X = 2, TOUCH_Y = 3,
                           TOUCH_MOVED = 4;
   public static final int END_ANIMATE = 0, END_FROM = 1, END_TO = 2, END_CLICK = 3;
+  public static final int END_TOP_SLIDER = 4;
   public static final int TOGGLE_ACTION = 0, TOGGLE_FROM = 1, TOGGLE_TO = 2;
   public static final int TOGGLE_NONE = 0, TOGGLE_REVEAL = 1, TOGGLE_OPEN = 2, TOGGLE_CLOSE = 3;
   public static final int BTN_CONSUMED = 0, BTN_ANIMATE = 1, BTN_FROM = 2, BTN_TO = 3;

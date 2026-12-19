@@ -523,7 +523,26 @@ pub extern "system" fn Java_com_tgg_volumecontroller_NativeBridge_nativeFloating
         let a = core::with_core(|c| {
             core::floating_touch_end(c, raw_x, view_w, view_h, is_up != 0, has_click != 0)
         })
-        .unwrap_or_else(|| vec![0; 4]);
+        .unwrap_or_else(|| vec![0; 5]);
+        int_array(&mut env, &a)
+    })
+}
+#[no_mangle]
+pub extern "system" fn Java_com_tgg_volumecontroller_NativeBridge_nativeFloatingIsTopSlider(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    core::jni_guard(0, || {
+        core::with_core(|c| core::floating_is_top_slider(c)).unwrap_or(false) as jboolean
+    })
+}
+#[no_mangle]
+pub extern "system" fn Java_com_tgg_volumecontroller_NativeBridge_nativeFloatingHide(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jintArray {
+    core::jni_guard(std::ptr::null_mut(), || {
+        let a = core::with_core(core::floating_hide).unwrap_or_else(|| vec![0; 3]);
         int_array(&mut env, &a)
     })
 }

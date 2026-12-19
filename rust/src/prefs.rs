@@ -18,6 +18,7 @@ const KEY_ACTIVE_STREAM: &str = "active_stream";
 const KEY_POS_Y: &str = "pos_y";
 const KEY_ON_RIGHT: &str = "on_right";
 const KEY_HIDDEN: &str = "is_hidden";
+const KEY_TOP_SLIDER: &str = "top_slider";
 const KEY_MUTE_RESTORE_PREFIX: &str = "mute_restore_";
 const KEY_BOOST_PERCENT: &str = "boost_percent";
 
@@ -100,10 +101,14 @@ impl<B: PrefsBackend> Prefs<B> {
     pub fn is_hidden(&self) -> bool {
         self.backend.get_bool(KEY_HIDDEN, false)
     }
-    pub fn save_position(&mut self, y: i32, on_right: bool, hidden: bool) {
+    pub fn is_top_slider(&self) -> bool {
+        self.backend.get_bool(KEY_TOP_SLIDER, false)
+    }
+    pub fn save_position(&mut self, y: i32, on_right: bool, hidden: bool, top_slider: bool) {
         self.backend.put_int(KEY_POS_Y, y);
         self.backend.put_bool(KEY_ON_RIGHT, on_right);
         self.backend.put_bool(KEY_HIDDEN, hidden);
+        self.backend.put_bool(KEY_TOP_SLIDER, top_slider);
     }
     pub fn get_mute_restore_volume(&self, stream: i32) -> i32 {
         self.backend
@@ -176,10 +181,11 @@ mod tests {
         assert_eq!(p.get_active_stream(), 3);
         p.backend_mut().ints.insert("active_stream".into(), 2);
         assert_eq!(p.get_active_stream(), 2);
-        p.save_position(77, false, true);
+        p.save_position(77, false, true, false);
         assert_eq!(p.backend().ints["pos_y"], 77);
         assert_eq!(p.backend().bools["on_right"], false);
         assert_eq!(p.backend().bools["is_hidden"], true);
+        assert_eq!(p.backend().bools["top_slider"], false);
         p.set_mute_restore_volume(3, 8);
         assert_eq!(p.backend().ints["mute_restore_3"], 8);
         p.set_boost_percent(301);

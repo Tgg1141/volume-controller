@@ -16,7 +16,7 @@
     <string name="status_running">Running</string>
     <string name="status_stopped">Stopped</string>
     <string name="hint_default">Requires permission to display over other apps to work everywhere.</string>
-    <string name="hint_running">Drag to the left or right edge to hide the button. Tap the edge tab to bring it back.</string>
+    <string name="hint_running">Double tap to hide. Drag to the top edge for a horizontal volume slider, or to a side edge to hide. Tap an edge tab to bring it back.</string>
     <string name="hint_ready">Permission granted. Tap below to start the floating button.</string>
     <string name="hint_need_perm">Tap below to grant "Display over other apps" permission and start.</string>
     <string name="btn_start_overlay">Start Floating Button</string>

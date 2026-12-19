@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/top_slider_root"
+    android:layout_width="match_parent"
+    android:layout_height="58dp"
+    android:background="@drawable/bg_overlay_panel"
+    android:elevation="4dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp">
+
+    <ImageView
+        android:id="@+id/top_slider_icon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:contentDescription="@string/stream_default"
+        android:src="@drawable/ic_volume_up"
+        android:tint="@color/accent" />
+
+    <TextView
+        android:id="@+id/top_slider_title"
+        android:layout_width="64dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/stream_media"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <SeekBar
+        android:id="@+id/top_slider_seekbar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1"
+        android:contentDescription="@string/stream_default"
+        android:progressTint="@color/accent"
+        android:thumbTint="@color/accent" />
+
+    <TextView
+        android:id="@+id/top_slider_percent"
+        android:layout_width="40dp"
+        android:layout_height="wrap_content"
+        android:gravity="end|center_vertical"
+        android:text="50%"
+        android:textColor="@color/accent"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+</LinearLayout>
