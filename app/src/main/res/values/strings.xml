@@ -29,6 +29,13 @@
     <string name="mode_bubble">Floating Bubble</string>
     <string name="mode_pill">Quick (+/-) Bar</string>
     <string name="label_opacity">Button Opacity</string>
+    <string name="label_top_slider_dim_delay">Landscape slider dim delay</string>
+    <string name="top_slider_dim_delay_2_seconds">2 seconds</string>
+    <string name="top_slider_dim_delay_5_seconds">5 seconds</string>
+    <string-array name="top_slider_dim_delay_options">
+        <item>@string/top_slider_dim_delay_2_seconds</item>
+        <item>@string/top_slider_dim_delay_5_seconds</item>
+    </string-array>
     <string name="switch_system_ui">Show system volume bar on press</string>
     <string name="switch_auto_start">Auto-start after device reboot</string>
 

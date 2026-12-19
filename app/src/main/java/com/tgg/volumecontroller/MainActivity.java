@@ -2,6 +2,7 @@ package com.tgg.volumecontroller;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -41,7 +42,7 @@ public class MainActivity extends Activity {
   }
 
   private TextView tvStatusBadge, tvPermissionHint, modeBubble, modePill, tvOpacityVal, tvBoostVal,
-      tvBoostHint;
+      tvBoostHint, tvTopSliderDimDelay;
   private Button btnToggleOverlay;
   private SeekBar seekOpacity, seekBoost;
   private Switch switchSystemUi, switchAutoStart;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
     modeBubble = findViewById(R.id.mode_bubble);
     modePill = findViewById(R.id.mode_pill);
     tvOpacityVal = findViewById(R.id.tv_opacity_val);
+    tvTopSliderDimDelay = findViewById(R.id.tv_top_slider_dim_delay);
     seekOpacity = findViewById(R.id.seek_opacity);
     switchSystemUi = findViewById(R.id.switch_system_ui);
     switchAutoStart = findViewById(R.id.switch_auto_start);
@@ -114,6 +116,8 @@ public class MainActivity extends Activity {
     seekOpacity.setMax(NativeBridge.nativeMainOpacitySeekMax());
     seekOpacity.setProgress(NativeBridge.nativeMainOpacityProgress());
     tvOpacityVal.setText(NativeBridge.nativeFormatPercent(savedOpacity));
+    refreshTopSliderDimDelayLabel();
+    tvTopSliderDimDelay.setOnClickListener(v -> showTopSliderDimDelayDialog());
     seekOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
       @Override
       public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -175,6 +179,29 @@ public class MainActivity extends Activity {
     chipBoost150.setOnClickListener(v -> applyBoostPreset(150));
     chipBoost200.setOnClickListener(v -> applyBoostPreset(200));
     chipBoost300.setOnClickListener(v -> applyBoostPreset(300));
+  }
+
+  private void showTopSliderDimDelayDialog() {
+    int currentDelay = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+    int selectedIndex = currentDelay == 5 ? 1 : 0;
+    new AlertDialog.Builder(this)
+        .setTitle(R.string.label_top_slider_dim_delay)
+        .setSingleChoiceItems(R.array.top_slider_dim_delay_options, selectedIndex, (dialog, which) -> {
+          int delaySeconds = which == 1 ? 5 : 2;
+          OverlayPreferences.setTopSliderDimDelaySeconds(this, delaySeconds);
+          refreshTopSliderDimDelayLabel();
+          FloatingVolumeService.notifySettingsUpdated(this);
+          dialog.dismiss();
+        })
+        .setNegativeButton(android.R.string.cancel, null)
+        .show();
+  }
+
+  private void refreshTopSliderDimDelayLabel() {
+    int delaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+    tvTopSliderDimDelay.setText(delaySeconds == 5
+        ? R.string.top_slider_dim_delay_5_seconds
+        : R.string.top_slider_dim_delay_2_seconds);
   }
   private void applyBoostPreset(int percent) {
     int[] result = NativeBridge.nativeMainBoostPreset(percent);

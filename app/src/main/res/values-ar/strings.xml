@@ -29,6 +29,13 @@
     <string name="mode_bubble">زر دائري عائم</string>
     <string name="mode_pill">شريط (+ / -) سريع</string>
     <string name="label_opacity">شفافية الزر العائم</string>
+    <string name="label_top_slider_dim_delay">مدة تعتيم شريط الصوت الأفقي</string>
+    <string name="top_slider_dim_delay_2_seconds">ثانيتان</string>
+    <string name="top_slider_dim_delay_5_seconds">5 ثوانٍ</string>
+    <string-array name="top_slider_dim_delay_options">
+        <item>@string/top_slider_dim_delay_2_seconds</item>
+        <item>@string/top_slider_dim_delay_5_seconds</item>
+    </string-array>
     <string name="switch_system_ui">إظهار شريط صوت النظام عند الضغط</string>
     <string name="switch_auto_start">تشغيل تلقائي بعد إعادة تشغيل الهاتف</string>
 

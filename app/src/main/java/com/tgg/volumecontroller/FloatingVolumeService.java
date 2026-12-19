@@ -59,6 +59,8 @@ public class FloatingVolumeService extends Service {
   private int screenWidth;
   private int screenHeight;
   private int topSliderWidth;
+  private int topSliderDimDelaySeconds = 2;
+  private boolean topSliderDimmed;
 
   private View anchorView; // Bubble, quick pill, or top slider
   private WindowManager.LayoutParams anchorParams;
@@ -95,6 +97,12 @@ public class FloatingVolumeService extends Service {
   private TextView panelBtnMute;
 
   private final Runnable autoCollapseRunnable = this::hidePanel;
+  private final Runnable topSliderDimRunnable = () -> {
+    if (topSliderMode && !topSeeking && isLandscape() && anchorView != null) {
+      topSliderDimmed = true;
+      applyOpacity();
+    }
+  };
 
   private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
     @Override
@@ -142,6 +150,7 @@ public class FloatingVolumeService extends Service {
     snapAnimationMs = NativeBridge.nativeFloatingSnapAnimationMs();
     holdInitialDelayMs = NativeBridge.nativeFloatingHoldInitialDelayMs();
     holdRepeatIntervalMs = NativeBridge.nativeFloatingHoldRepeatIntervalMs();
+    topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
     windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
     handler = new Handler(Looper.getMainLooper());
     touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
@@ -190,11 +199,13 @@ public class FloatingVolumeService extends Service {
           stopSelf();
           return START_NOT_STICKY;
         }
+        topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
         int[] reload = NativeBridge.nativeFloatingReloadSettings();
         if (anchorView == null || reload[0] != 0) {
           hidePanel();
           setupAnchorView();
         } else {
+          resetTopSliderDimTimer();
           applyOpacity();
           updateAllDisplays();
         }
@@ -226,6 +237,7 @@ public class FloatingVolumeService extends Service {
       if (NativeBridge.nativeFloatingIsPanelOpen()) {
         positionPanelNextToAnchor();
       }
+      resetTopSliderDimTimer();
     }
   }
 
@@ -328,6 +340,11 @@ public class FloatingVolumeService extends Service {
   @SuppressLint("InflateParams")
   private void setupAnchorView() {
     cancelSnapAnimator();
+    if (handler != null) {
+      handler.removeCallbacks(topSliderDimRunnable);
+    }
+    topSliderDimmed = false;
+    topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
     if (pendingAnchorTap != null) {
       handler.removeCallbacks(pendingAnchorTap);
       pendingAnchorTap = null;
@@ -388,6 +405,7 @@ public class FloatingVolumeService extends Service {
         public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
           if (!fromUser)
             return;
+          resetTopSliderDimTimer();
           NativeBridge.nativeFloatingPanelSeekChanged(progress);
           updateAllDisplays();
         }
@@ -395,6 +413,7 @@ public class FloatingVolumeService extends Service {
         @Override
         public void onStartTrackingTouch(SeekBar seekBar) {
           topSeeking = true;
+          resetTopSliderDimTimer();
           NativeBridge.nativeFloatingSeekTracking(true);
         }
 
@@ -402,6 +421,7 @@ public class FloatingVolumeService extends Service {
         public void onStopTrackingTouch(SeekBar seekBar) {
           topSeeking = false;
           NativeBridge.nativeFloatingSeekTracking(false);
+          resetTopSliderDimTimer();
           updateAllDisplays();
         }
       });
@@ -426,6 +446,7 @@ public class FloatingVolumeService extends Service {
     applyGestureExclusion();
     updateAllDisplays();
     addViewSafe(anchorView, anchorParams);
+    resetTopSliderDimTimer();
   }
 
   private void applyGestureExclusion() {
@@ -443,8 +464,29 @@ public class FloatingVolumeService extends Service {
 
   private void applyOpacity() {
     float alpha = NativeBridge.nativeFloatingAlpha();
+    if (topSliderMode && topSliderDimmed && isLandscape()) {
+      alpha *= 0.22f;
+    }
     if (anchorView != null && anchorView.getAlpha() != alpha) {
       anchorView.setAlpha(alpha);
+    }
+  }
+
+  private boolean isLandscape() {
+    return screenWidth > screenHeight;
+  }
+
+  private void resetTopSliderDimTimer() {
+    if (handler == null) {
+      topSliderDimmed = false;
+      return;
+    }
+    handler.removeCallbacks(topSliderDimRunnable);
+    topSliderDimmed = false;
+    applyOpacity();
+    if (topSliderMode && isLandscape() && anchorView != null) {
+      topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+      handler.postDelayed(topSliderDimRunnable, topSliderDimDelaySeconds * 1_000L);
     }
   }
 
@@ -481,6 +523,9 @@ public class FloatingVolumeService extends Service {
       public boolean onTouch(View v, MotionEvent event) {
         if (anchorView == null || anchorParams == null)
           return false;
+        if (topSliderMode && event.getActionMasked() != MotionEvent.ACTION_CANCEL) {
+          resetTopSliderDimTimer();
+        }
         switch (event.getActionMasked()) {
           case MotionEvent.ACTION_DOWN: {
             long eventTime = event.getEventTime();
