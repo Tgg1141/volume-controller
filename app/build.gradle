@@ -41,3 +41,9 @@ android {
 dependencies {
     // Pure Android SDK (API 26+) for tiny APK size, instant startup, and zero external conflicts.
 }
+
+tasks.register('buildRust', Exec) {
+    workingDir rootProject.projectDir
+    commandLine 'bash', 'scripts/build-rust.sh'
+}
+tasks.named('preBuild') { dependsOn 'buildRust' }
