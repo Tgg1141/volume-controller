@@ -25,7 +25,10 @@ The goal is a Rust implementation of all application logic, not a redesign.
 - Preserve compatibility with existing installs: same SharedPreferences file
   name and keys, same defaults/clamping, same broadcast/action strings, same
   request codes and notification IDs, so updating over the Java `v1.3.0`
-  keeps settings and behaves the same.
+  with a matching signature keeps settings and behaves the same. Signing
+  stays exactly as today (Gradle debug signing config / CI ephemeral key;
+  no secrets or keystore changes), so an uninstall may still be required
+  between CI builds, the same as previous releases.
 - Keep the existing Gradle/Android project shell and CI release flow.
 
 ## Non-goals
@@ -166,15 +169,17 @@ JNI details:
   `jniLibs/<abi>/` before native-lib packaging. Pure host `cargo test` is
   available separately for Rust unit tests.
 - Release profile: `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
-  `panic = "abort"`, `strip = "symbols"`; link with 16 KB page alignment for
+  `panic = "unwind"` (required so native entry points can contain panics with
+  `catch_unwind`), `strip = "symbols"`; link with 16 KB page alignment for
   64-bit ABIs.
 - Update `.github/workflows/build-apk.yml` to set up Rust targets and
   cargo-ndk + Android NDK (r27 or newer), run Rust tests, build all ABIs,
   and continue building the existing Gradle release APK.
-- Keep release identity `VolumeController-v1.3.0.apk`, package
+- Keep release identity `VolumeController-v1.3.apk`, package
   `com.tgg.volumecontroller`, `versionCode 4`, and tag `v1.3.0`. Workflow
-  uploads/overwrites the existing `v1.3.0` APK asset (`overwrite_files: true`
-  or equivalent), preserving release title/body intent.
+  uploads/overwrites the existing `v1.3.0` release asset named
+  `VolumeController-v1.3.apk` (`overwrite_files: true` or equivalent),
+  preserving the release title/body intent.
 - Add ProGuard keep rule for `NativeBridge` native methods; R8 shrinking
   stays enabled.
 
