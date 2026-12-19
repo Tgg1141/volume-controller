@@ -14,6 +14,7 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.os.Build;
@@ -33,6 +34,8 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+
+import java.util.Collections;
 
 public class FloatingVolumeService extends Service {
 
@@ -65,6 +68,7 @@ public class FloatingVolumeService extends Service {
     private ValueAnimator snapAnimator;
     private boolean isPanelOpen = false;
     private boolean isAnchorOnRight = true;
+    private boolean isAnchorHidden = false;
     private boolean isPillMode = false;
     private int currentModeHash = 0;
 
@@ -218,7 +222,7 @@ public class FloatingVolumeService extends Service {
             int viewH = anchorView.getHeight() > 0 ? anchorView.getHeight() : dp(54);
             int maxY = Math.max(dp(24), screenHeight - viewH - dp(24));
             anchorParams.y = Math.max(dp(24), Math.min(maxY, anchorParams.y));
-            anchorParams.x = isAnchorOnRight ? Math.max(0, screenWidth - viewW - dp(4)) : dp(4);
+            anchorParams.x = getAnchorTargetX(viewW, isAnchorOnRight, isAnchorHidden);
             updateViewSafe(anchorView, anchorParams);
             if (isPanelOpen) {
                 positionPanelNextToAnchor();
@@ -336,6 +340,7 @@ public class FloatingVolumeService extends Service {
 
         refreshScreenMetrics();
         isAnchorOnRight = Prefs.isOnRight(this);
+        isAnchorHidden = Prefs.isHidden(this);
         int defaultY = Math.max(dp(80), (screenHeight - estH) / 2);
         int savedY = Prefs.getPosY(this, defaultY);
         int maxY = Math.max(dp(24), screenHeight - estH - dp(24));
@@ -345,12 +350,13 @@ public class FloatingVolumeService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
         );
         // Use LEFT (not START) so rawX matches x even in RTL Arabic locales.
         anchorParams.gravity = Gravity.TOP | Gravity.LEFT;
-        anchorParams.x = isAnchorOnRight ? Math.max(0, screenWidth - estW - dp(4)) : dp(4);
+        anchorParams.x = getAnchorTargetX(estW, isAnchorOnRight, isAnchorHidden);
         anchorParams.y = Math.max(dp(24), Math.min(maxY, savedY));
 
         if (isPillMode) {
@@ -359,8 +365,8 @@ public class FloatingVolumeService extends Service {
             ImageButton btnDown = anchorView.findViewById(R.id.pill_btn_down);
             ImageButton btnExpand = anchorView.findViewById(R.id.pill_btn_expand);
 
-            attachRepeatButton(btnUp, 1);
-            attachRepeatButton(btnDown, -1);
+            attachRepeatButton(btnUp, 1, true);
+            attachRepeatButton(btnDown, -1, true);
             attachDragListener(btnExpand, this::togglePanel);
             attachDragListener(pillPct, this::togglePanel);
             attachDragListener(anchorView, null);
@@ -370,12 +376,37 @@ public class FloatingVolumeService extends Service {
         }
 
         applyOpacity();
+        applyGestureExclusion();
         updateAllDisplays();
         addViewSafe(anchorView, anchorParams);
     }
 
+    private void applyGestureExclusion() {
+        if (anchorView == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        anchorView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int w = right - left;
+            int h = bottom - top;
+            if (w > 0 && h > 0) {
+                v.setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, w, h)));
+            }
+        });
+    }
+
+    private int getPeekPx() {
+        return dp(isPillMode ? 14 : 16);
+    }
+
+    private int getAnchorTargetX(int viewW, boolean onRight, boolean hidden) {
+        if (hidden) {
+            int peek = getPeekPx();
+            return onRight ? (screenWidth - peek) : -(viewW - peek);
+        }
+        return onRight ? Math.max(0, screenWidth - viewW - dp(4)) : dp(4);
+    }
+
     private void applyOpacity() {
-        float alpha = opacityPercent / 100f;
+        float baseAlpha = opacityPercent / 100f;
+        float alpha = isAnchorHidden ? Math.max(0.35f, baseAlpha * 0.55f) : baseAlpha;
         if (anchorView != null && anchorView.getAlpha() != alpha) {
             anchorView.setAlpha(alpha);
         }
@@ -439,7 +470,10 @@ public class FloatingVolumeService extends Service {
                         if (dragged) {
                             int w = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
                             int h = anchorView.getHeight() > 0 ? anchorView.getHeight() : dp(54);
-                            int newX = Math.max(0, Math.min(screenWidth - w, startX + dx));
+                            int peek = getPeekPx();
+                            int minX = -(w - peek);
+                            int maxX = screenWidth - peek;
+                            int newX = Math.max(minX, Math.min(maxX, startX + dx));
                             int newY = Math.max(dp(24), Math.min(screenHeight - h - dp(24), startY + dy));
                             if (newX != anchorParams.x || newY != anchorParams.y) {
                                 anchorParams.x = newX;
@@ -452,9 +486,13 @@ public class FloatingVolumeService extends Service {
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         if (dragged) {
-                            snapAnchorToEdge();
-                        } else if (event.getActionMasked() == MotionEvent.ACTION_UP && onClick != null) {
-                            onClick.run();
+                            snapAnchorToEdge(event.getRawX());
+                        } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            if (isAnchorHidden) {
+                                revealAnchor();
+                            } else if (onClick != null) {
+                                onClick.run();
+                            }
                         }
                         return true;
                 }
@@ -464,7 +502,7 @@ public class FloatingVolumeService extends Service {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private void attachRepeatButton(View button, int delta) {
+    private void attachRepeatButton(View button, int delta, boolean isAnchorButton) {
         button.setOnTouchListener(new View.OnTouchListener() {
             private boolean pressed = false;
             private final Runnable repeatRunnable = new Runnable() {
@@ -478,6 +516,12 @@ public class FloatingVolumeService extends Service {
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (isAnchorButton && isAnchorHidden) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        revealAnchor();
+                    }
+                    return true;
+                }
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         pressed = true;
@@ -505,18 +549,47 @@ public class FloatingVolumeService extends Service {
         resetAutoCollapse();
     }
 
-    private void snapAnchorToEdge() {
+    private void revealAnchor() {
+        if (anchorView == null || anchorParams == null) return;
+        cancelSnapAnimator();
+        int w = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
+        isAnchorHidden = false;
+        int targetX = getAnchorTargetX(w, isAnchorOnRight, false);
+        Prefs.savePosition(this, anchorParams.y, isAnchorOnRight, false);
+        applyOpacity();
+        animateAnchorX(anchorParams.x, targetX);
+    }
+
+    private void snapAnchorToEdge(float releaseRawX) {
         if (anchorView == null || anchorParams == null) return;
         cancelSnapAnimator();
         int w = anchorView.getWidth() > 0 ? anchorView.getWidth() : dp(54);
         int fromX = anchorParams.x;
-        boolean toRight = (fromX + w / 2) >= (screenWidth / 2);
-        isAnchorOnRight = toRight;
-        int targetX = toRight ? Math.max(0, screenWidth - w - dp(4)) : dp(4);
-        Prefs.savePosition(this, anchorParams.y, isAnchorOnRight);
+        int hideThreshold = dp(8);
+        int edgeTouchZone = dp(20);
 
+        boolean hideLeft = (fromX <= -hideThreshold) || (releaseRawX <= edgeTouchZone);
+        boolean hideRight = (fromX + w >= screenWidth + hideThreshold) || (releaseRawX >= screenWidth - edgeTouchZone);
+
+        if (hideLeft) {
+            isAnchorOnRight = false;
+            isAnchorHidden = true;
+        } else if (hideRight) {
+            isAnchorOnRight = true;
+            isAnchorHidden = true;
+        } else {
+            isAnchorOnRight = (fromX + w / 2) >= (screenWidth / 2);
+            isAnchorHidden = false;
+        }
+
+        int targetX = getAnchorTargetX(w, isAnchorOnRight, isAnchorHidden);
+        Prefs.savePosition(this, anchorParams.y, isAnchorOnRight, isAnchorHidden);
+        applyOpacity();
+        animateAnchorX(fromX, targetX);
+    }
+
+    private void animateAnchorX(int fromX, int targetX) {
         if (fromX == targetX) return;
-
         snapAnimator = ValueAnimator.ofInt(fromX, targetX);
         snapAnimator.setDuration(160);
         snapAnimator.setInterpolator(new DecelerateInterpolator());
@@ -532,6 +605,10 @@ public class FloatingVolumeService extends Service {
     }
 
     private void togglePanel() {
+        if (isAnchorHidden) {
+            revealAnchor();
+            return;
+        }
         if (isPanelOpen) {
             hidePanel();
         } else {
@@ -566,8 +643,8 @@ public class FloatingVolumeService extends Service {
         chipRing.setOnClickListener(v -> selectStream(AudioManager.STREAM_RING));
         chipAlarm.setOnClickListener(v -> selectStream(AudioManager.STREAM_ALARM));
 
-        attachRepeatButton(btnUp, 1);
-        attachRepeatButton(btnDown, -1);
+        attachRepeatButton(btnUp, 1, false);
+        attachRepeatButton(btnDown, -1, false);
 
         panelSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override

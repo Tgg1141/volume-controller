@@ -38,33 +38,32 @@ jobs:
 
       - name: Copy APK with friendly name and print size
         run: |
-          cp app/build/outputs/apk/release/app-release.apk VolumeController-v1.2.apk
-          ls -lh VolumeController-v1.2.apk
+          cp app/build/outputs/apk/release/app-release.apk VolumeController-v1.3.apk
+          ls -lh VolumeController-v1.3.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VolumeController-v1.2-apk
-          path: VolumeController-v1.2.apk
+          name: VolumeController-v1.3-apk
+          path: VolumeController-v1.3.apk
 
       - name: Publish Release with direct APK download
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: "Volume Controller v1.2.0 (300% Sound Booster)"
+          tag_name: v1.3.0
+          name: "Volume Controller v1.3.0 (Drag to Hide at Edge)"
           body: |
-            Lightweight Android floating volume controller with bilingual English/Arabic UI and a Sound Booster up to **300%** (+15.0 dB via Android `LoudnessEnhancer`).
+            Lightweight Android floating volume controller with bilingual English/Arabic UI, 300% Sound Booster, and **drag-to-hide** on the left or right screen edge.
 
-            ### What's New in v1.2.0
-            - Added **Sound Booster (100%–300%)** card in the main app with slider, quick presets (`Off`, `150%`, `200%`, `300%`), exact `+dB` display, and safety warning.
-            - Added a compact **Boost** slider directly inside the floating overlay panel for quick access over any app.
-            - Zero idle overhead: `LoudnessEnhancer` is completely released when boost is set to `100%` (Off) or when inactive.
-            - Graceful fallback if a device ROM restricts global audio session `0`.
-            - Full English & Arabic localization kept in sync.
+            ### What's New in v1.3.0
+            - Drag the floating button or pill onto the **left or right edge** to tuck/hide it away with a small peeking tab.
+            - Tap the peeking tab (or drag it back toward the screen) to smoothly slide it back out.
+            - Dims slightly while hidden and remembers its hidden edge across rotation and restarts.
+            - Uses `FLAG_LAYOUT_NO_LIMITS` while keeping vertical position safely clamped above/below system bars.
 
             ### Install
-            Download `VolumeController-v1.2.apk` below to update from `v1.1.0`.
-          files: VolumeController-v1.2.apk
+            Download `VolumeController-v1.3.apk` below. (If Android rejects updating over an earlier CI build due to signing key change, uninstall the previous version first.)
+          files: VolumeController-v1.3.apk
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

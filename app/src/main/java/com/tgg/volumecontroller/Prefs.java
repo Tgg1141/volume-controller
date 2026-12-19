@@ -17,6 +17,7 @@ public final class Prefs {
     private static final String KEY_ACTIVE_STREAM = "active_stream";
     private static final String KEY_POS_Y = "pos_y";
     private static final String KEY_ON_RIGHT = "on_right";
+    private static final String KEY_HIDDEN = "is_hidden";
     private static final String KEY_MUTE_RESTORE_PREFIX = "mute_restore_";
     private static final String KEY_BOOST_PERCENT = "boost_percent"; // 100..300
 
@@ -89,10 +90,15 @@ public final class Prefs {
         return sp(context).getBoolean(KEY_ON_RIGHT, true);
     }
 
-    public static void savePosition(Context context, int y, boolean onRight) {
+    public static boolean isHidden(Context context) {
+        return sp(context).getBoolean(KEY_HIDDEN, false);
+    }
+
+    public static void savePosition(Context context, int y, boolean onRight, boolean hidden) {
         sp(context).edit()
                 .putInt(KEY_POS_Y, y)
                 .putBoolean(KEY_ON_RIGHT, onRight)
+                .putBoolean(KEY_HIDDEN, hidden)
                 .apply();
     }
 

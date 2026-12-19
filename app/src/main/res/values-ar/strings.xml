@@ -16,7 +16,7 @@
     <string name="status_running">يعمل الآن</string>
     <string name="status_stopped">متوقف</string>
     <string name="hint_default">يتطلب إذن الظهور فوق التطبيقات الأخرى ليعمل في أي شاشة.</string>
-    <string name="hint_running">الزر العائم ظاهر فوق التطبيقات. اسحبه لأي مكان أو اضغط عليه للتحكم.</string>
+    <string name="hint_running">اسحب الزر إلى الحافة اليمنى أو اليسرى لإخفائه، واضغط عليه لإرجاعه.</string>
     <string name="hint_ready">الإذن ممنوح وجاهز. اضغط بالأسفل لتشغيل الزر العائم.</string>
     <string name="hint_need_perm">اضغط بالأسفل لمنح إذن «الظهور فوق التطبيقات الأخرى» ثم التشغيل.</string>
     <string name="btn_start_overlay">تشغيل الزر العائم</string>
