@@ -4,16 +4,55 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- A luminous glass orb, kept inside the adaptive icon safe area. -->
     <path
-        android:fillColor="#FF38BDF8"
-        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
-    <group
-        android:translateX="30"
-        android:translateY="30"
-        android:scaleX="2"
-        android:scaleY="2">
-        <path
-            android:fillColor="#FF0B1018"
-            android:pathData="M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z" />
-    </group>
+        android:fillColor="#223886FF"
+        android:pathData="M54,22.5 A31.5,31.5 0 1,1 53.99,22.5 Z"
+        android:strokeColor="#4A7AD7FF"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#D91A3553"
+        android:pathData="M54,24.5 A29.5,29.5 0 1,1 53.99,24.5 Z"
+        android:strokeColor="#C4E7F7FF"
+        android:strokeWidth="1.25" />
+
+    <!-- Curved reflections give the orb a polished, glassy surface. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,45 C35,33 44,26 55,25 C62,25 68,27 73,32"
+        android:strokeColor="#78FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,70 C39,77 46,81 54,81"
+        android:strokeColor="#45C7F1FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="#E6FFFFFF"
+        android:pathData="M38,32 A2,2 0 1,1 37.99,32 Z" />
+    <path
+        android:fillColor="#A6DDF8FF"
+        android:pathData="M72,37 A1.4,1.4 0 1,1 71.99,37 Z" />
+
+    <!-- Speaker and sound waves remain crisp at small launcher sizes. -->
+    <path
+        android:fillColor="#FFBFEFFF"
+        android:pathData="M30,48 L39,48 L52,38 L52,70 L39,60 L30,60 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M58,44 C62,47 64,50 64,54 C64,58 62,61 58,64"
+        android:strokeColor="#83D9FF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M65,37 C71,41 75,47 75,54 C75,61 71,67 65,71"
+        android:strokeColor="#FFF7FDFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.5" />
 </vector>
