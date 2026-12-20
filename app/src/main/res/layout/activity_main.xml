@@ -2,14 +2,14 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_primary"
+    android:background="@drawable/bg_app_backdrop"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="20dp">
 
         <!-- App Header -->
         <LinearLayout
@@ -21,8 +21,8 @@
             android:paddingBottom="14dp">
 
             <FrameLayout
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
                 android:background="@drawable/bg_overlay_bubble">
 
                 <ImageView
@@ -65,7 +65,7 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -129,7 +129,7 @@
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -203,6 +203,7 @@
                 android:layout_height="wrap_content"
                 android:max="70"
                 android:progress="60"
+                android:progressBackgroundTint="#496078"
                 android:progressTint="@color/accent"
                 android:thumbTint="@color/accent" />
 
@@ -264,7 +265,7 @@
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -299,6 +300,7 @@
                 android:layout_marginTop="10dp"
                 android:max="200"
                 android:progress="0"
+                android:progressBackgroundTint="#594F3E"
                 android:progressTint="@color/accent_amber"
                 android:thumbTint="@color/accent_amber" />
 
@@ -380,7 +382,7 @@
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp">
 
             <TextView
                 android:layout_width="wrap_content"

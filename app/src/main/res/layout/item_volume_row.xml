@@ -57,6 +57,7 @@
             android:layout_marginStart="8dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
+            android:progressBackgroundTint="#496078"
             android:progressTint="@color/accent"
             android:thumbTint="@color/accent" />
 
