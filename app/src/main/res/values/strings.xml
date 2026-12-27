@@ -67,4 +67,21 @@
     <string name="boost_warning">High boost may distort audio or damage speakers and hearing. Use with care.</string>
     <string name="boost_bg_hint">Start the floating button to keep boost active in the background.</string>
     <string name="boost_unsupported">Global audio boost is restricted by this device.</string>
+
+    <string name="card_glass_title">Glass &amp; Themes</string>
+    <string name="label_theme_gallery">Choose Theme</string>
+    <string name="theme_crystal">Crystal</string>
+    <string name="theme_aurora">Aurora</string>
+    <string name="theme_sunset">Sunset</string>
+    <string name="theme_amethyst">Amethyst</string>
+    <string name="theme_obsidian">Obsidian</string>
+    <string name="theme_emerald">Jade</string>
+    <string name="theme_pearl">Pearl</string>
+    <string name="label_glass_frost">Glass Frost</string>
+    <string name="label_frost_clear">Clear</string>
+    <string name="label_frost_frosted">Frosted</string>
+    <string name="switch_panel_blur">Blur screen behind open panel</string>
+    <string name="hint_panel_blur_unavailable">System blur is currently disabled (e.g. battery saver or device limit).</string>
+    <string name="switch_bubble_ring">Volume level ring on bubble</string>
+    <string name="switch_haptics">Haptic feedback</string>
 </resources>

@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -24,17 +25,20 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.Collections;
+import java.util.function.Consumer;
 
 public class FloatingVolumeService extends Service {
   public static final String ACTION_START = "com.tgg.volumecontroller.ACTION_START";
@@ -62,9 +66,21 @@ public class FloatingVolumeService extends Service {
   private int topSliderDimDelaySeconds = 2;
   private boolean topSliderDimmed;
 
+  // Live glass theme state
+  private GlassTheme activeTheme;
+  private int frostPercent = GlassPreferences.DEFAULT_FROST_PERCENT;
+  private boolean panelBlurEnabled = true;
+  private boolean hapticsEnabled = true;
+  private boolean bubbleRingEnabled = true;
+  private boolean systemBlurAvailable = false;
+  private Consumer<Boolean> crossWindowBlurListener;
+
   private View anchorView; // Bubble, quick pill, or top slider
+  private GlassSurfaceDrawable anchorGlass;
   private WindowManager.LayoutParams anchorParams;
   private View panelView;
+  private View closingPanelView;
+  private GlassSurfaceDrawable panelGlass;
   private WindowManager.LayoutParams panelParams;
   private ValueAnimator snapAnimator;
   private boolean isPillMode = false;
@@ -78,6 +94,9 @@ public class FloatingVolumeService extends Service {
 
   // Platform view references; Rust owns render caches.
   private TextView pillPct;
+  private ImageButton pillBtnUp;
+  private ImageButton pillBtnDown;
+  private ImageButton pillBtnExpand;
   private ImageView bubbleIcon;
   private ImageView topSliderIcon;
   private TextView topSliderTitle;
@@ -92,9 +111,16 @@ public class FloatingVolumeService extends Service {
   private TextView chipRing;
   private TextView chipAlarm;
   private SeekBar panelSeekBar;
+  private ImageButton panelBtnUp;
+  private ImageButton panelBtnDown;
   private SeekBar panelBoostSeekBar;
+  private TextView panelBoostLabel;
   private TextView panelBoostVal;
   private TextView panelBtnMute;
+  private ImageButton panelBtnSettings;
+  private ImageButton panelBtnClose;
+  private int lastSelectedStream = AudioManager.STREAM_MUSIC;
+  private int lastBoostColorCode = 0;
 
   private final Runnable autoCollapseRunnable = this::hidePanel;
   private final Runnable topSliderDimRunnable = () -> {
@@ -150,11 +176,21 @@ public class FloatingVolumeService extends Service {
     snapAnimationMs = NativeBridge.nativeFloatingSnapAnimationMs();
     holdInitialDelayMs = NativeBridge.nativeFloatingHoldInitialDelayMs();
     holdRepeatIntervalMs = NativeBridge.nativeFloatingHoldRepeatIntervalMs();
-    topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+    loadGlassPreferences();
+
     windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
     handler = new Handler(Looper.getMainLooper());
     touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
     refreshScreenMetrics();
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowManager != null) {
+      systemBlurAvailable = windowManager.isCrossWindowBlurEnabled();
+      crossWindowBlurListener = enabled -> {
+        systemBlurAvailable = Boolean.TRUE.equals(enabled);
+        handler.post(this::applyPanelWindowBlur);
+      };
+      windowManager.addCrossWindowBlurEnabledListener(getMainExecutor(), crossWindowBlurListener);
+    }
 
     createNotificationChannel();
     startForegroundCompat(buildNotification());
@@ -179,6 +215,15 @@ public class FloatingVolumeService extends Service {
     broadcastStateChanged();
   }
 
+  private void loadGlassPreferences() {
+    topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+    activeTheme = GlassPreferences.getTheme(this);
+    frostPercent = GlassPreferences.getFrostPercent(this);
+    panelBlurEnabled = GlassPreferences.isPanelBlurEnabled(this);
+    hapticsEnabled = GlassPreferences.isHapticsEnabled(this);
+    bubbleRingEnabled = GlassPreferences.isBubbleRingEnabled(this);
+  }
+
   @Override
   public int onStartCommand(Intent intent, int flags, int startId) {
     if (intent != null && intent.getAction() != null) {
@@ -199,14 +244,18 @@ public class FloatingVolumeService extends Service {
           stopSelf();
           return START_NOT_STICKY;
         }
-        topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+        loadGlassPreferences();
         int[] reload = NativeBridge.nativeFloatingReloadSettings();
         if (anchorView == null || reload[0] != 0) {
-          hidePanel();
+          hidePanelImmediate();
           setupAnchorView();
         } else {
+          applyGlassToAnchor();
+          applyGlassToPanel();
+          applyPanelWindowBlur();
           resetTopSliderDimTimer();
           applyOpacity();
+          refreshBubbleMeter();
           updateAllDisplays();
         }
       }
@@ -245,14 +294,28 @@ public class FloatingVolumeService extends Service {
   public void onDestroy() {
     NativeBridge.nativeFloatingOnDestroy();
     cancelSnapAnimator();
-    handler.removeCallbacksAndMessages(null);
-    hidePanel();
+    if (handler != null) {
+      handler.removeCallbacksAndMessages(null);
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        && windowManager != null
+        && crossWindowBlurListener != null) {
+      windowManager.removeCrossWindowBlurEnabledListener(crossWindowBlurListener);
+      crossWindowBlurListener = null;
+    }
+    hidePanelImmediate();
     removeViewSafe(anchorView);
     anchorView = null;
+    anchorGlass = null;
     topSliderSeekBar = null;
     topSliderPercent = null;
     topSliderTitle = null;
     topSliderIcon = null;
+    pillPct = null;
+    pillBtnUp = null;
+    pillBtnDown = null;
+    pillBtnExpand = null;
+    bubbleIcon = null;
     try {
       unregisterReceiver(volumeReceiver);
     } catch (Exception ignored) {
@@ -344,7 +407,7 @@ public class FloatingVolumeService extends Service {
       handler.removeCallbacks(topSliderDimRunnable);
     }
     topSliderDimmed = false;
-    topSliderDimDelaySeconds = OverlayPreferences.getTopSliderDimDelaySeconds(this);
+    loadGlassPreferences();
     if (pendingAnchorTap != null) {
       handler.removeCallbacks(pendingAnchorTap);
       pendingAnchorTap = null;
@@ -353,7 +416,11 @@ public class FloatingVolumeService extends Service {
     topSeeking = false;
     removeViewSafe(anchorView);
     anchorView = null;
+    anchorGlass = null;
     pillPct = null;
+    pillBtnUp = null;
+    pillBtnDown = null;
+    pillBtnExpand = null;
     bubbleIcon = null;
     topSliderSeekBar = null;
     topSliderPercent = null;
@@ -428,13 +495,13 @@ public class FloatingVolumeService extends Service {
       attachDragListener(anchorView, this::togglePanel);
     } else if (isPillMode) {
       pillPct = anchorView.findViewById(R.id.pill_pct);
-      ImageButton btnUp = anchorView.findViewById(R.id.pill_btn_up);
-      ImageButton btnDown = anchorView.findViewById(R.id.pill_btn_down);
-      ImageButton btnExpand = anchorView.findViewById(R.id.pill_btn_expand);
+      pillBtnUp = anchorView.findViewById(R.id.pill_btn_up);
+      pillBtnDown = anchorView.findViewById(R.id.pill_btn_down);
+      pillBtnExpand = anchorView.findViewById(R.id.pill_btn_expand);
 
-      attachRepeatButton(btnUp, 1, true);
-      attachRepeatButton(btnDown, -1, true);
-      attachDragListener(btnExpand, this::togglePanel);
+      attachRepeatButton(pillBtnUp, 1, true);
+      attachRepeatButton(pillBtnDown, -1, true);
+      attachDragListener(pillBtnExpand, this::togglePanel);
       attachDragListener(pillPct, this::togglePanel);
       attachDragListener(anchorView, null);
     } else {
@@ -442,11 +509,215 @@ public class FloatingVolumeService extends Service {
       attachDragListener(anchorView, this::togglePanel);
     }
 
+    applyGlassToAnchor();
     applyOpacity();
     applyGestureExclusion();
     updateAllDisplays();
     addViewSafe(anchorView, anchorParams);
     resetTopSliderDimTimer();
+  }
+
+  private void applyGlassToAnchor() {
+    if (anchorView == null || activeTheme == null) {
+      return;
+    }
+    if (topSliderMode) {
+      if (anchorGlass == null) {
+        anchorGlass = new GlassSurfaceDrawable(
+            activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
+            GlassSurfaceDrawable.STYLE_OVERLAY, 26f, density);
+      } else {
+        anchorGlass.updateTheme(activeTheme, frostPercent);
+      }
+      anchorView.setBackground(anchorGlass);
+      if (topSliderIcon != null)
+        topSliderIcon.setImageTintList(ColorStateList.valueOf(activeTheme.accent));
+      if (topSliderTitle != null)
+        topSliderTitle.setTextColor(activeTheme.textSecondary);
+      if (topSliderPercent != null)
+        topSliderPercent.setTextColor(activeTheme.accent);
+      if (topSliderSeekBar != null)
+        styleSeekBar(topSliderSeekBar, activeTheme.accent, activeTheme.trackBg);
+    } else if (isPillMode) {
+      if (anchorGlass == null) {
+        anchorGlass = new GlassSurfaceDrawable(
+            activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
+            GlassSurfaceDrawable.STYLE_OVERLAY, 26f, density);
+      } else {
+        anchorGlass.updateTheme(activeTheme, frostPercent);
+      }
+      anchorView.setBackground(anchorGlass);
+      if (pillPct != null)
+        pillPct.setTextColor(activeTheme.textPrimary);
+      if (pillBtnUp != null)
+        styleCircleBtn(pillBtnUp, activeTheme.accent);
+      if (pillBtnDown != null)
+        styleCircleBtn(pillBtnDown, activeTheme.textPrimary);
+      if (pillBtnExpand != null)
+        pillBtnExpand.setImageTintList(ColorStateList.valueOf(activeTheme.textSecondary));
+    } else {
+      if (anchorGlass == null) {
+        anchorGlass = new GlassSurfaceDrawable(
+            activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_OVAL,
+            GlassSurfaceDrawable.STYLE_BUBBLE, 27f, density);
+      } else {
+        anchorGlass.updateTheme(activeTheme, frostPercent);
+      }
+      anchorView.setBackground(anchorGlass);
+      if (bubbleIcon != null) {
+        boolean muted = NativeBridge.nativeFloatingCurrentMuted();
+        bubbleIcon.setImageTintList(ColorStateList.valueOf(
+            muted ? activeTheme.accentRed : activeTheme.accent));
+      }
+      refreshBubbleMeter();
+    }
+  }
+
+  private void applyGlassToPanel() {
+    if (panelView == null || activeTheme == null) {
+      return;
+    }
+    if (panelGlass == null) {
+      panelGlass = new GlassSurfaceDrawable(
+          activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
+          GlassSurfaceDrawable.STYLE_OVERLAY, 26f, density);
+    } else {
+      panelGlass.updateTheme(activeTheme, frostPercent);
+    }
+    panelView.setBackground(panelGlass);
+
+    if (panelIcon != null)
+      panelIcon.setImageTintList(ColorStateList.valueOf(activeTheme.accent));
+    if (panelTitle != null)
+      panelTitle.setTextColor(activeTheme.textPrimary);
+    if (panelPercent != null)
+      panelPercent.setTextColor(activeTheme.accent);
+    if (panelSeekBar != null)
+      styleSeekBar(panelSeekBar, activeTheme.accent, activeTheme.trackBg);
+    if (panelBoostSeekBar != null)
+      styleSeekBar(panelBoostSeekBar, activeTheme.accentAmber, activeTheme.trackBg);
+    if (panelBoostLabel != null)
+      panelBoostLabel.setTextColor(activeTheme.textSecondary);
+    if (panelBtnUp != null)
+      styleCircleBtn(panelBtnUp, activeTheme.accent);
+    if (panelBtnDown != null)
+      styleCircleBtn(panelBtnDown, activeTheme.textPrimary);
+    if (panelBtnMute != null)
+      styleChip(panelBtnMute, false);
+    if (panelBtnSettings != null)
+      styleActionIconBtn(panelBtnSettings);
+    if (panelBtnClose != null)
+      styleActionIconBtn(panelBtnClose);
+    refreshPanelStreamChips(lastSelectedStream);
+    if (panelBoostVal != null) {
+      panelBoostVal.setTextColor(boostColor(lastBoostColorCode));
+    }
+  }
+
+  private void refreshPanelStreamChips(int stream) {
+    lastSelectedStream = stream;
+    if (chipMedia != null)
+      styleChip(chipMedia, stream == AudioManager.STREAM_MUSIC);
+    if (chipRing != null)
+      styleChip(chipRing, stream == AudioManager.STREAM_RING);
+    if (chipAlarm != null)
+      styleChip(chipAlarm, stream == AudioManager.STREAM_ALARM);
+  }
+
+  private void refreshBubbleMeter() {
+    if (anchorGlass == null || topSliderMode || isPillMode || activeTheme == null) {
+      return;
+    }
+    boolean muted = NativeBridge.nativeFloatingCurrentMuted();
+    int pct = NativeBridge.nativeFloatingCurrentPct();
+    int ringColor = muted ? activeTheme.accentRed : activeTheme.accent;
+    anchorGlass.setProgressRing(bubbleRingEnabled, muted ? 1f : pct / 100f, ringColor);
+
+    if (bubbleIcon != null) {
+      bubbleIcon.setImageTintList(ColorStateList.valueOf(ringColor));
+    }
+
+    int boost = NativeBridge.nativeGetBoostPercent();
+    if (boost > 100) {
+      float frac = Math.min(1f, (boost - 100) / 200f);
+      int glowColor = boost > 250 ? activeTheme.accentRed : activeTheme.accentAmber;
+      anchorGlass.setBoostGlow(frac, glowColor);
+    } else {
+      anchorGlass.setBoostGlow(0f, activeTheme.accent);
+    }
+  }
+
+  private void styleChip(TextView chip, boolean active) {
+    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
+        activeTheme,
+        frostPercent,
+        GlassSurfaceDrawable.SHAPE_RECT,
+        active ? GlassSurfaceDrawable.STYLE_ACTIVE : GlassSurfaceDrawable.STYLE_IDLE,
+        13f,
+        density);
+    chip.setBackground(GlassSurfaceDrawable.wrapRipple(bg, activeTheme.rippleColor));
+    chip.setTextColor(active ? activeTheme.onAccentText : activeTheme.textPrimary);
+  }
+
+  private void styleCircleBtn(ImageButton btn, int iconTint) {
+    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
+        activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_OVAL, GlassSurfaceDrawable.STYLE_IDLE,
+        20f, density);
+    btn.setBackground(GlassSurfaceDrawable.wrapRipple(bg, activeTheme.rippleColor));
+    btn.setImageTintList(ColorStateList.valueOf(iconTint));
+  }
+
+  private void styleActionIconBtn(ImageButton btn) {
+    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
+        activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT, GlassSurfaceDrawable.STYLE_IDLE,
+        13f, density);
+    btn.setBackground(GlassSurfaceDrawable.wrapRipple(bg, activeTheme.rippleColor));
+    btn.setImageTintList(ColorStateList.valueOf(activeTheme.textSecondary));
+  }
+
+  private void styleSeekBar(SeekBar bar, int activeColor, int trackColor) {
+    ColorStateList active = ColorStateList.valueOf(activeColor);
+    bar.setProgressTintList(active);
+    bar.setThumbTintList(active);
+    bar.setProgressBackgroundTintList(ColorStateList.valueOf(trackColor));
+  }
+
+  private int boostColor(int code) {
+    return code == 3 ? activeTheme.textSecondary
+        : code == 2 ? activeTheme.accentRed
+        : code == 1 ? activeTheme.accentAmber
+                    : activeTheme.accent;
+  }
+
+  private void performHaptic(View v) {
+    if (hapticsEnabled && v != null) {
+      v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+  }
+
+  private void animatePress(View v, boolean pressed) {
+    if (v == null) {
+      return;
+    }
+    float target = pressed ? 0.92f : 1f;
+    v.animate().scaleX(target).scaleY(target).setDuration(pressed ? 70 : 140)
+        .setInterpolator(new DecelerateInterpolator()).start();
+  }
+
+  private void applyPanelWindowBlur() {
+    if (panelView == null || panelParams == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+      return;
+    }
+    boolean wantBlur = panelBlurEnabled && systemBlurAvailable;
+    if (wantBlur) {
+      panelParams.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+      int radius = Math.max(12, Math.round((16 + frostPercent * 0.24f) * density * 0.6f));
+      panelParams.setBlurBehindRadius(radius);
+    } else {
+      panelParams.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+      panelParams.setBlurBehindRadius(0);
+    }
+    updateViewSafe(panelView, panelParams);
   }
 
   private void applyGestureExclusion() {
@@ -548,6 +819,9 @@ public class FloatingVolumeService extends Service {
               secondTapCandidate = false;
             }
             cancelSnapAnimator();
+            if (!topSliderMode && !isPillMode) {
+              animatePress(anchorView, true);
+            }
             NativeBridge.nativeFloatingTouchDown(
                 event.getRawX(), event.getRawY(), anchorParams.x, anchorParams.y);
             return true;
@@ -567,12 +841,23 @@ public class FloatingVolumeService extends Service {
               anchorParams.x = move[NativeBridge.TOUCH_X];
               anchorParams.y = move[NativeBridge.TOUCH_Y];
               updateViewSafe(anchorView, anchorParams);
+              if (anchorGlass != null && screenWidth > 0 && screenHeight > 0) {
+                float nx = ((event.getRawX() / screenWidth) - 0.5f) * 1.4f;
+                float ny = ((event.getRawY() / screenHeight) - 0.5f) * 1.4f;
+                anchorGlass.setSpecularShift(nx, ny);
+              }
             }
             return true;
           }
 
           case MotionEvent.ACTION_UP:
           case MotionEvent.ACTION_CANCEL: {
+            if (!topSliderMode && !isPillMode) {
+              animatePress(anchorView, false);
+            }
+            if (anchorGlass != null) {
+              anchorGlass.setSpecularShift(0f, 0f);
+            }
             int width = anchorView.getWidth() > 0 ? anchorView.getWidth()
                                                   : NativeBridge.nativeFloatingFallbackAnchorSize();
             int height = anchorView.getHeight() > 0
@@ -583,11 +868,14 @@ public class FloatingVolumeService extends Service {
             boolean finishedDoubleTap = secondTapCandidate;
             secondTapCandidate = false;
             if (end[NativeBridge.END_CLICK] != 0) {
+              performHaptic(anchorView);
               if (finishedDoubleTap) {
                 hideAnchor();
               } else {
                 scheduleAnchorTap(onClick, event.getEventTime(), event.getRawX(), event.getRawY());
               }
+            } else if (end[NativeBridge.END_ANIMATE] != 0) {
+              performHaptic(anchorView);
             }
             if (end.length > NativeBridge.END_TOP_SLIDER
                 && (end[NativeBridge.END_TOP_SLIDER] != 0) != topSliderMode) {
@@ -652,8 +940,10 @@ public class FloatingVolumeService extends Service {
           int[] result =
               NativeBridge.nativeFloatingAnchorButtonTouch(action == MotionEvent.ACTION_UP);
           if (result[NativeBridge.BTN_CONSUMED] != 0) {
-            if (action == MotionEvent.ACTION_UP)
+            if (action == MotionEvent.ACTION_UP) {
+              performHaptic(v);
               applyOpacity();
+            }
             if (result[NativeBridge.BTN_ANIMATE] != 0)
               animateAnchorX(result[NativeBridge.BTN_FROM], result[NativeBridge.BTN_TO]);
             return true;
@@ -663,6 +953,8 @@ public class FloatingVolumeService extends Service {
           case MotionEvent.ACTION_DOWN:
             pressed = true;
             v.setPressed(true);
+            animatePress(v, true);
+            performHaptic(v);
             stepActiveStream(delta);
             handler.removeCallbacks(repeatRunnable);
             handler.postDelayed(repeatRunnable, holdInitialDelayMs);
@@ -672,6 +964,7 @@ public class FloatingVolumeService extends Service {
           case MotionEvent.ACTION_CANCEL:
             pressed = false;
             v.setPressed(false);
+            animatePress(v, false);
             handler.removeCallbacks(repeatRunnable);
             return true;
         }
@@ -730,6 +1023,7 @@ public class FloatingVolumeService extends Service {
 
     LayoutInflater inflater = LayoutInflater.from(this);
     panelView = inflater.inflate(R.layout.overlay_panel, null);
+    panelGlass = null;
 
     panelIcon = panelView.findViewById(R.id.panel_stream_icon);
     panelTitle = panelView.findViewById(R.id.panel_title);
@@ -742,17 +1036,34 @@ public class FloatingVolumeService extends Service {
     panelBoostVal = panelView.findViewById(R.id.panel_boost_val);
     panelBtnMute = panelView.findViewById(R.id.panel_btn_mute);
 
-    ImageButton btnUp = panelView.findViewById(R.id.panel_btn_up);
-    ImageButton btnDown = panelView.findViewById(R.id.panel_btn_down);
-    ImageButton btnSettings = panelView.findViewById(R.id.panel_btn_settings);
-    ImageButton btnClose = panelView.findViewById(R.id.panel_btn_close);
+    // Find boost label text view safely from its parent row
+    if (panelBoostSeekBar != null && panelBoostSeekBar.getParent() instanceof android.view.ViewGroup) {
+      android.view.ViewGroup row = (android.view.ViewGroup) panelBoostSeekBar.getParent();
+      if (row.getChildCount() > 0 && row.getChildAt(0) instanceof TextView) {
+        panelBoostLabel = (TextView) row.getChildAt(0);
+      }
+    }
 
-    chipMedia.setOnClickListener(v -> selectStream(AudioManager.STREAM_MUSIC));
-    chipRing.setOnClickListener(v -> selectStream(AudioManager.STREAM_RING));
-    chipAlarm.setOnClickListener(v -> selectStream(AudioManager.STREAM_ALARM));
+    panelBtnUp = panelView.findViewById(R.id.panel_btn_up);
+    panelBtnDown = panelView.findViewById(R.id.panel_btn_down);
+    panelBtnSettings = panelView.findViewById(R.id.panel_btn_settings);
+    panelBtnClose = panelView.findViewById(R.id.panel_btn_close);
 
-    attachRepeatButton(btnUp, 1, false);
-    attachRepeatButton(btnDown, -1, false);
+    chipMedia.setOnClickListener(v -> {
+      performHaptic(v);
+      selectStream(AudioManager.STREAM_MUSIC);
+    });
+    chipRing.setOnClickListener(v -> {
+      performHaptic(v);
+      selectStream(AudioManager.STREAM_RING);
+    });
+    chipAlarm.setOnClickListener(v -> {
+      performHaptic(v);
+      selectStream(AudioManager.STREAM_ALARM);
+    });
+
+    attachRepeatButton(panelBtnUp, 1, false);
+    attachRepeatButton(panelBtnDown, -1, false);
 
     panelSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
       @Override
@@ -784,6 +1095,7 @@ public class FloatingVolumeService extends Service {
         if (!fromUser)
           return;
         updatePanelBoostLabel(NativeBridge.nativeFloatingPanelBoostChanged(progress));
+        refreshBubbleMeter();
         resetAutoCollapse();
       }
 
@@ -796,37 +1108,64 @@ public class FloatingVolumeService extends Service {
       @Override
       public void onStopTrackingTouch(SeekBar seekBar) {
         NativeBridge.nativeFloatingBoostTrackStopAndSave();
+        refreshBubbleMeter();
         resetAutoCollapse();
       }
     });
 
     panelBtnMute.setOnClickListener(v -> {
+      performHaptic(v);
       NativeBridge.nativeFloatingToggleMute();
       updateAllDisplays();
       resetAutoCollapse();
     });
 
-    btnSettings.setOnClickListener(v -> {
-      hidePanel();
+    panelBtnSettings.setOnClickListener(v -> {
+      performHaptic(v);
+      hidePanelImmediate();
       Intent openIntent = new Intent(this, MainActivity.class);
       openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
       startActivity(openIntent);
     });
 
-    btnClose.setOnClickListener(v -> hidePanel());
+    panelBtnClose.setOnClickListener(v -> {
+      performHaptic(v);
+      hidePanel();
+    });
 
+    int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     panelParams = new WindowManager.LayoutParams(NativeBridge.nativeFloatingPanelWidth(),
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        flags,
         PixelFormat.TRANSLUCENT);
     panelParams.gravity = Gravity.TOP | Gravity.LEFT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && panelBlurEnabled && systemBlurAvailable) {
+      panelParams.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+      int radius = Math.max(12, Math.round((16 + frostPercent * 0.24f) * density * 0.6f));
+      panelParams.setBlurBehindRadius(radius);
+    }
+
+    lastSelectedStream = NativeBridge.nativeFloatingCurrentStream();
+    applyGlassToPanel();
 
     NativeBridge.nativeFloatingMarkPanelOpening();
     updateAllDisplays();
     positionPanelNextToAnchor();
+
+    // Springy liquid-glass entrance animation
+    panelView.setAlpha(0f);
+    panelView.setScaleX(0.88f);
+    panelView.setScaleY(0.88f);
     addViewSafe(panelView, panelParams);
+    panelView.animate()
+        .alpha(1f)
+        .scaleX(1f)
+        .scaleY(1f)
+        .setDuration(210)
+        .setInterpolator(new OvershootInterpolator(1.05f))
+        .start();
     resetAutoCollapse();
   }
 
@@ -856,18 +1195,62 @@ public class FloatingVolumeService extends Service {
   private void updatePanelBoostLabel(int[] state) {
     if (panelBoostVal == null)
       return;
+    lastBoostColorCode = state[NativeBridge.PANEL_BOOST_COLOR];
     panelBoostVal.setText(NativeBridge.nativeFormatPanelBoostLabel(
         state[NativeBridge.PANEL_BOOST_OK] != 0, state[NativeBridge.PANEL_BOOST_PERCENT]));
-    panelBoostVal.setTextColor(
-        getColor(UiRes.panelBoostColorRes(state[NativeBridge.PANEL_BOOST_COLOR])));
+    panelBoostVal.setTextColor(boostColor(lastBoostColorCode));
   }
 
   private void hidePanel() {
     handler.removeCallbacks(autoCollapseRunnable);
-    if (panelView != null) {
-      removeViewSafe(panelView);
-      panelView = null;
+    final View closing = panelView;
+    if (closing == null) {
+      NativeBridge.nativeFloatingPanelClosed();
+      return;
     }
+    if (closingPanelView != null) {
+      closingPanelView.animate().cancel();
+      removeViewSafe(closingPanelView);
+      closingPanelView = null;
+    }
+    closingPanelView = closing;
+    clearPanelRefs();
+    NativeBridge.nativeFloatingPanelClosed();
+    closing.animate()
+        .alpha(0f)
+        .scaleX(0.91f)
+        .scaleY(0.91f)
+        .setDuration(130)
+        .setInterpolator(new DecelerateInterpolator())
+        .withEndAction(() -> {
+          removeViewSafe(closing);
+          if (closingPanelView == closing) {
+            closingPanelView = null;
+          }
+        })
+        .start();
+  }
+
+  private void hidePanelImmediate() {
+    if (handler != null) {
+      handler.removeCallbacks(autoCollapseRunnable);
+    }
+    if (closingPanelView != null) {
+      closingPanelView.animate().cancel();
+      removeViewSafe(closingPanelView);
+      closingPanelView = null;
+    }
+    if (panelView != null) {
+      panelView.animate().cancel();
+      removeViewSafe(panelView);
+    }
+    clearPanelRefs();
+    NativeBridge.nativeFloatingPanelClosed();
+  }
+
+  private void clearPanelRefs() {
+    panelView = null;
+    panelGlass = null;
     panelParams = null;
     panelIcon = null;
     panelTitle = null;
@@ -876,10 +1259,14 @@ public class FloatingVolumeService extends Service {
     chipRing = null;
     chipAlarm = null;
     panelSeekBar = null;
+    panelBtnUp = null;
+    panelBtnDown = null;
     panelBoostSeekBar = null;
+    panelBoostLabel = null;
     panelBoostVal = null;
     panelBtnMute = null;
-    NativeBridge.nativeFloatingPanelClosed();
+    panelBtnSettings = null;
+    panelBtnClose = null;
   }
 
   private void resetAutoCollapse() {
@@ -903,9 +1290,16 @@ public class FloatingVolumeService extends Service {
       bubbleIcon.setImageResource(NativeBridge.nativeFloatingCurrentMuted()
               ? R.drawable.ic_volume_off
               : R.drawable.ic_volume_up);
+    if ((updates & (NativeBridge.UPDATE_ANCHOR_PCT | NativeBridge.UPDATE_ANCHOR_MUTED)) != 0) {
+      refreshBubbleMeter();
+    }
     if (topSliderSeekBar != null) {
       boolean muted = NativeBridge.nativeFloatingCurrentMuted();
       topSliderIcon.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+      if (activeTheme != null) {
+        topSliderIcon.setImageTintList(ColorStateList.valueOf(
+            muted ? activeTheme.accentRed : activeTheme.accent));
+      }
       topSliderTitle.setText(UiRes.streamLabelRes(
           NativeBridge.nativeStreamLabelCode(NativeBridge.nativeFloatingCurrentStream())));
       topSliderPercent.setText(
@@ -919,19 +1313,16 @@ public class FloatingVolumeService extends Service {
     if ((updates & NativeBridge.UPDATE_PANEL_MUTED) != 0) {
       boolean muted = NativeBridge.nativeFloatingCurrentMuted();
       panelIcon.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume_up);
+      if (activeTheme != null) {
+        panelIcon.setImageTintList(ColorStateList.valueOf(
+            muted ? activeTheme.accentRed : activeTheme.accent));
+      }
       panelBtnMute.setText(getString(muted ? R.string.action_unmute : R.string.action_mute));
     }
     if ((updates & NativeBridge.UPDATE_PANEL_STREAM) != 0) {
       int stream = NativeBridge.nativeFloatingCurrentStream();
       panelTitle.setText(UiRes.streamLabelRes(NativeBridge.nativeStreamLabelCode(stream)));
-      chipMedia.setBackgroundResource(stream == AudioManager.STREAM_MUSIC
-              ? R.drawable.bg_chip_active
-              : R.drawable.bg_chip_idle);
-      chipRing.setBackgroundResource(
-          stream == AudioManager.STREAM_RING ? R.drawable.bg_chip_active : R.drawable.bg_chip_idle);
-      chipAlarm.setBackgroundResource(stream == AudioManager.STREAM_ALARM
-              ? R.drawable.bg_chip_active
-              : R.drawable.bg_chip_idle);
+      refreshPanelStreamChips(stream);
     }
     if ((updates & NativeBridge.UPDATE_PANEL_PCT) != 0)
       panelPercent.setText(

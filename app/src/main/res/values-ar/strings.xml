@@ -67,4 +67,21 @@
     <string name="boost_warning">التضخيم العالي قد يشوّش الصوت أو يضر السماعة أو السمع. استخدمه بحذر.</string>
     <string name="boost_bg_hint">شغّل الزر العائم عشان التضخيم يفضل شغّال في الخلفية.</string>
     <string name="boost_unsupported">هذا الجهاز لا يسمح بتضخيم الصوت العام على مستوى النظام.</string>
+
+    <string name="card_glass_title">الزجاج والثيمات</string>
+    <string name="label_theme_gallery">اختر الثيم</string>
+    <string name="theme_crystal">كريستال</string>
+    <string name="theme_aurora">شفق</string>
+    <string name="theme_sunset">غروب</string>
+    <string name="theme_amethyst">أميثست</string>
+    <string name="theme_obsidian">أوبسيديان</string>
+    <string name="theme_emerald">يشم</string>
+    <string name="theme_pearl">لؤلؤي</string>
+    <string name="label_glass_frost">ضبابية الزجاج</string>
+    <string name="label_frost_clear">شفاف</string>
+    <string name="label_frost_frosted">مضبب</string>
+    <string name="switch_panel_blur">تغبيش الشاشة خلف اللوحة المفتوحة</string>
+    <string name="hint_panel_blur_unavailable">تغبيش النظام معطل حالياً (مثل وضع توفير الطاقة أو قيود الجهاز).</string>
+    <string name="switch_bubble_ring">حلقة مستوى الصوت حول الزر الدائري</string>
+    <string name="switch_haptics">اهتزاز لمسي عند الضغط</string>
 </resources>
