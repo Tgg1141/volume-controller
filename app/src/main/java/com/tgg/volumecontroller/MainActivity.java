@@ -763,6 +763,14 @@ public class MainActivity extends Activity {
   }
 
   @Override
+  protected void onStop() {
+    if (activeTheme != null) {
+      AppIconManager.applyIconForTheme(getApplicationContext(), activeTheme.id);
+    }
+    super.onStop();
+  }
+
+  @Override
   protected void onDestroy() {
     if (mainScroll != null) {
       mainScroll.getViewTreeObserver().removeOnScrollChangedListener(scrollBlurListener);

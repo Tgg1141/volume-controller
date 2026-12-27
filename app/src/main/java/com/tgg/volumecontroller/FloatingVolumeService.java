@@ -22,6 +22,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -121,6 +122,8 @@ public class FloatingVolumeService extends Service {
   private ImageButton panelBtnClose;
   private int lastSelectedStream = AudioManager.STREAM_MUSIC;
   private int lastBoostColorCode = 0;
+  private long lastOutsideCloseTime;
+  private boolean suppressAnchorTap;
 
   private final Runnable autoCollapseRunnable = this::hidePanel;
   private final Runnable topSliderDimRunnable = () -> {
@@ -257,6 +260,7 @@ public class FloatingVolumeService extends Service {
           applyOpacity();
           refreshBubbleMeter();
           updateAllDisplays();
+          refreshNotificationColor();
         }
       }
     }
@@ -329,6 +333,16 @@ public class FloatingVolumeService extends Service {
     return null;
   }
 
+  private void refreshNotificationColor() {
+    try {
+      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+      if (nm != null) {
+        nm.notify(NOTIFICATION_ID, buildNotification());
+      }
+    } catch (Exception ignored) {
+    }
+  }
+
   private void broadcastStateChanged() {
     Intent stateIntent = new Intent(ACTION_STATE_CHANGED);
     stateIntent.setPackage(getPackageName());
@@ -389,6 +403,7 @@ public class FloatingVolumeService extends Service {
 
     return new Notification.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_volume_up)
+        .setColor(activeTheme != null ? activeTheme.accent : 0xFF7CE2FF)
         .setContentTitle(getString(R.string.notif_title))
         .setContentText(getString(R.string.notif_text))
         .setContentIntent(openPi)
@@ -819,6 +834,8 @@ public class FloatingVolumeService extends Service {
               secondTapCandidate = false;
             }
             cancelSnapAnimator();
+            suppressAnchorTap =
+                (SystemClock.uptimeMillis() - lastOutsideCloseTime) < 180L;
             if (!topSliderMode && !isPillMode) {
               animatePress(anchorView, true);
             }
@@ -868,14 +885,21 @@ public class FloatingVolumeService extends Service {
             boolean finishedDoubleTap = secondTapCandidate;
             secondTapCandidate = false;
             if (end[NativeBridge.END_CLICK] != 0) {
-              performHaptic(anchorView);
-              if (finishedDoubleTap) {
-                hideAnchor();
+              if (suppressAnchorTap) {
+                suppressAnchorTap = false;
               } else {
-                scheduleAnchorTap(onClick, event.getEventTime(), event.getRawX(), event.getRawY());
+                performHaptic(anchorView);
+                if (finishedDoubleTap) {
+                  hideAnchor();
+                } else {
+                  scheduleAnchorTap(onClick, event.getEventTime(), event.getRawX(), event.getRawY());
+                }
               }
             } else if (end[NativeBridge.END_ANIMATE] != 0) {
+              suppressAnchorTap = false;
               performHaptic(anchorView);
+            } else {
+              suppressAnchorTap = false;
             }
             if (end.length > NativeBridge.END_TOP_SLIDER
                 && (end[NativeBridge.END_TOP_SLIDER] != 0) != topSliderMode) {
@@ -1133,7 +1157,18 @@ public class FloatingVolumeService extends Service {
       hidePanel();
     });
 
+    panelView.setOnTouchListener((v, event) -> {
+      if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
+        lastOutsideCloseTime = SystemClock.uptimeMillis();
+        hidePanel();
+        return true;
+      }
+      return false;
+    });
+
     int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     panelParams = new WindowManager.LayoutParams(NativeBridge.nativeFloatingPanelWidth(),
         WindowManager.LayoutParams.WRAP_CONTENT,
