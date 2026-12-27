@@ -10,11 +10,14 @@ import java.util.Random;
 
 /**
  * Generates shared micro-frost etched glass noise texture, renders themed aurora backdrops,
- * and applies a fast pure-Java StackBlur for genuine frosted glass refraction across API 26-34.
+ * and applies a fast zero-table 3-pass sliding box blur for genuine frosted glass refraction
+ * across API 26-34 with minimal CPU and zero GC churn.
  */
 final class GlassBackdrop {
   private static Bitmap cachedNoise;
   private static BitmapShader cachedNoiseShader;
+  private static int[] blurPix;
+  private static int[] blurTemp;
 
   private GlassBackdrop() {}
 
@@ -117,209 +120,103 @@ final class GlassBackdrop {
   }
 
   /**
-   * Produces a creamy blurred copy of the aurora backdrop bitmap using a fast in-place StackBlur.
-   * Works identically across Android 8.0 through 14 with zero RenderScript dependency.
+   * Renders a creamy blurred aurora into the caller-supplied reusable bitmap/canvas using a
+   * fast zero-allocation 3-pass sliding box blur (Gaussian approximation).
    */
-  static Bitmap createBlurredAurora(int targetW, int targetH, GlassTheme theme, int frostPercent) {
-    int scaledW = Math.max(84, Math.min(144, targetW / 5));
-    int scaledH = Math.max(84, Math.round(scaledW * (targetH / (float) Math.max(1, targetW))));
-    Bitmap bmp = Bitmap.createBitmap(scaledW, scaledH, Bitmap.Config.ARGB_8888);
-    Canvas canvas = new Canvas(bmp);
-    drawAurora(canvas, scaledW, scaledH, theme);
+  static void renderBlurredAurora(
+      Bitmap bmp, Canvas canvas, GlassTheme theme, int frostPercent) {
+    int w = bmp.getWidth();
+    int h = bmp.getHeight();
+    drawAurora(canvas, w, h, theme);
     int radius = blurRadiusForFrost(frostPercent);
-    stackBlur(bmp, radius);
-    return bmp;
+    fastBoxBlur3(bmp, radius);
   }
 
   static int blurRadiusForFrost(int frostPercent) {
-    return Math.max(4, Math.min(20, 4 + Math.round(frostPercent * 0.16f)));
+    return Math.max(2, Math.min(9, 2 + Math.round(frostPercent * 0.07f)));
   }
 
-  /** Fast Mario Klingemann StackBlur adapted for ARGB_8888 bitmaps. */
-  private static void stackBlur(Bitmap bitmap, int radius) {
+  /** Fast O(w*h) 3-pass sliding-window integer box blur with reusable pixel buffers. */
+  private static void fastBoxBlur3(Bitmap bitmap, int radius) {
     if (radius < 1) {
       return;
     }
     int w = bitmap.getWidth();
     int h = bitmap.getHeight();
-    int[] pix = new int[w * h];
-    bitmap.getPixels(pix, 0, w, 0, 0, w, h);
-
-    int wm = w - 1;
-    int hm = h - 1;
     int wh = w * h;
+    if (blurPix == null || blurPix.length < wh) {
+      blurPix = new int[wh];
+      blurTemp = new int[wh];
+    }
+    int[] src = blurPix;
+    int[] dst = blurTemp;
+    bitmap.getPixels(src, 0, w, 0, 0, w, h);
+
+    // 3 passes approximate a smooth Gaussian without any division table allocation.
+    for (int pass = 0; pass < 3; pass++) {
+      boxBlurH(src, dst, w, h, radius);
+      boxBlurV(dst, src, w, h, radius);
+    }
+
+    bitmap.setPixels(src, 0, w, 0, 0, w, h);
+  }
+
+  private static void boxBlurH(int[] src, int[] dst, int w, int h, int radius) {
     int div = radius + radius + 1;
-
-    int[] r = new int[wh];
-    int[] g = new int[wh];
-    int[] b = new int[wh];
-    int rsum, gsum, bsum, x, y, i, p, yp, yi, yw;
-    int[] vmin = new int[Math.max(w, h)];
-
-    int divsum = (div + 1) >> 1;
-    divsum *= divsum;
-    int[] dv = new int[256 * divsum];
-    for (i = 0; i < 256 * divsum; i++) {
-      dv[i] = i / divsum;
-    }
-
-    yw = yi = 0;
-    int[][] stack = new int[div][3];
-    int stackpointer;
-    int stackstart;
-    int[] sir;
-    int rbs;
-    int r1 = radius + 1;
-    int routsum, goutsum, boutsum;
-    int rinsum, ginsum, binsum;
-
-    for (y = 0; y < h; y++) {
-      rinsum = ginsum = binsum = routsum = goutsum = boutsum = rsum = gsum = bsum = 0;
-      for (i = -radius; i <= radius; i++) {
-        p = pix[yi + Math.min(wm, Math.max(i, 0))];
-        sir = stack[i + radius];
-        sir[0] = (p & 0xFF0000) >> 16;
-        sir[1] = (p & 0x00FF00) >> 8;
-        sir[2] = p & 0x0000FF;
-        rbs = r1 - Math.abs(i);
-        rsum += sir[0] * rbs;
-        gsum += sir[1] * rbs;
-        bsum += sir[2] * rbs;
-        if (i > 0) {
-          rinsum += sir[0];
-          ginsum += sir[1];
-          binsum += sir[2];
-        } else {
-          routsum += sir[0];
-          goutsum += sir[1];
-          boutsum += sir[2];
-        }
+    int wm = w - 1;
+    for (int y = 0; y < h; y++) {
+      int row = y * w;
+      int first = src[row];
+      int last = src[row + wm];
+      int rsum = ((first >> 16) & 0xFF) * (radius + 1);
+      int gsum = ((first >> 8) & 0xFF) * (radius + 1);
+      int bsum = (first & 0xFF) * (radius + 1);
+      for (int i = 1; i <= radius; i++) {
+        int p = src[row + Math.min(i, wm)];
+        rsum += (p >> 16) & 0xFF;
+        gsum += (p >> 8) & 0xFF;
+        bsum += p & 0xFF;
       }
-      stackpointer = radius;
-
-      for (x = 0; x < w; x++) {
-        r[yi] = dv[rsum];
-        g[yi] = dv[gsum];
-        b[yi] = dv[bsum];
-
-        rsum -= routsum;
-        gsum -= goutsum;
-        bsum -= boutsum;
-
-        stackstart = stackpointer - radius + div;
-        sir = stack[stackstart % div];
-
-        routsum -= sir[0];
-        goutsum -= sir[1];
-        boutsum -= sir[2];
-
-        if (y == 0) {
-          vmin[x] = Math.min(x + radius + 1, wm);
-        }
-        p = pix[yw + vmin[x]];
-
-        sir[0] = (p & 0xFF0000) >> 16;
-        sir[1] = (p & 0x00FF00) >> 8;
-        sir[2] = p & 0x0000FF;
-
-        rinsum += sir[0];
-        ginsum += sir[1];
-        binsum += sir[2];
-
-        rsum += rinsum;
-        gsum += ginsum;
-        bsum += binsum;
-
-        stackpointer = (stackpointer + 1) % div;
-        sir = stack[stackpointer % div];
-
-        routsum += sir[0];
-        goutsum += sir[1];
-        boutsum += sir[2];
-
-        rinsum -= sir[0];
-        ginsum -= sir[1];
-        binsum -= sir[2];
-
-        yi++;
-      }
-      yw += w;
-    }
-
-    for (x = 0; x < w; x++) {
-      rinsum = ginsum = binsum = routsum = goutsum = boutsum = rsum = gsum = bsum = 0;
-      yp = -radius * w;
-      for (i = -radius; i <= radius; i++) {
-        yi = Math.max(0, yp) + x;
-        sir = stack[i + radius];
-        sir[0] = r[yi];
-        sir[1] = g[yi];
-        sir[2] = b[yi];
-        rbs = r1 - Math.abs(i);
-        rsum += r[yi] * rbs;
-        gsum += g[yi] * rbs;
-        bsum += b[yi] * rbs;
-        if (i > 0) {
-          rinsum += sir[0];
-          ginsum += sir[1];
-          binsum += sir[2];
-        } else {
-          routsum += sir[0];
-          goutsum += sir[1];
-          boutsum += sir[2];
-        }
-        if (i < hm) {
-          yp += w;
-        }
-      }
-      yi = x;
-      stackpointer = radius;
-      for (y = 0; y < h; y++) {
-        pix[yi] = (0xFF000000 & pix[yi]) | (dv[rsum] << 16) | (dv[gsum] << 8) | dv[bsum];
-
-        rsum -= routsum;
-        gsum -= goutsum;
-        bsum -= boutsum;
-
-        stackstart = stackpointer - radius + div;
-        sir = stack[stackstart % div];
-
-        routsum -= sir[0];
-        goutsum -= sir[1];
-        boutsum -= sir[2];
-
-        if (x == 0) {
-          vmin[y] = Math.min(y + r1, hm) * w;
-        }
-        p = x + vmin[y];
-
-        sir[0] = r[p];
-        sir[1] = g[p];
-        sir[2] = b[p];
-
-        rinsum += sir[0];
-        ginsum += sir[1];
-        binsum += sir[2];
-
-        rsum += rinsum;
-        gsum += ginsum;
-        bsum += binsum;
-
-        stackpointer = (stackpointer + 1) % div;
-        sir = stack[stackpointer];
-
-        routsum += sir[0];
-        goutsum += sir[1];
-        boutsum += sir[2];
-
-        rinsum -= sir[0];
-        ginsum -= sir[1];
-        binsum -= sir[2];
-
-        yi += w;
+      for (int x = 0; x < w; x++) {
+        dst[row + x] = 0xFF000000
+            | ((rsum / div) << 16)
+            | ((gsum / div) << 8)
+            | (bsum / div);
+        int pIn = (x + radius + 1 <= wm) ? src[row + x + radius + 1] : last;
+        int pOut = (x - radius >= 0) ? src[row + x - radius] : first;
+        rsum += ((pIn >> 16) & 0xFF) - ((pOut >> 16) & 0xFF);
+        gsum += ((pIn >> 8) & 0xFF) - ((pOut >> 8) & 0xFF);
+        bsum += (pIn & 0xFF) - (pOut & 0xFF);
       }
     }
+  }
 
-    bitmap.setPixels(pix, 0, w, 0, 0, w, h);
+  private static void boxBlurV(int[] src, int[] dst, int w, int h, int radius) {
+    int div = radius + radius + 1;
+    int hm = h - 1;
+    for (int x = 0; x < w; x++) {
+      int first = src[x];
+      int last = src[hm * w + x];
+      int rsum = ((first >> 16) & 0xFF) * (radius + 1);
+      int gsum = ((first >> 8) & 0xFF) * (radius + 1);
+      int bsum = (first & 0xFF) * (radius + 1);
+      for (int i = 1; i <= radius; i++) {
+        int p = src[Math.min(i, hm) * w + x];
+        rsum += (p >> 16) & 0xFF;
+        gsum += (p >> 8) & 0xFF;
+        bsum += p & 0xFF;
+      }
+      for (int y = 0; y < h; y++) {
+        dst[y * w + x] = 0xFF000000
+            | ((rsum / div) << 16)
+            | ((gsum / div) << 8)
+            | (bsum / div);
+        int pIn = (y + radius + 1 <= hm) ? src[(y + radius + 1) * w + x] : last;
+        int pOut = (y - radius >= 0) ? src[(y - radius) * w + x] : first;
+        rsum += ((pIn >> 16) & 0xFF) - ((pOut >> 16) & 0xFF);
+        gsum += ((pIn >> 8) & 0xFF) - ((pOut >> 8) & 0xFF);
+        bsum += (pIn & 0xFF) - (pOut & 0xFF);
+      }
+    }
   }
 }

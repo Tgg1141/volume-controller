@@ -2,21 +2,21 @@ package com.tgg.volumecontroller;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.AttributeSet;
+import android.view.View;
 import android.widget.LinearLayout;
 
 /**
  * Real frosted liquid-glass card container.
- * Samples the exact blurred region of GlassBackdropView directly behind this card's
- * screen position, then composites translucent tint, micro-frost noise grain, curved
- * top meniscus gloss, opposite bottom caustic reflection, and a diagonal Fresnel rim.
+ * Uses a BitmapShader + direct drawRoundRect (zero clipPath, zero per-card getLocationInWindow
+ * tree walks during scroll) for silky 60-120fps scrolling with authentic frosted glass optics.
  */
 public class GlassCardView extends LinearLayout {
   private static final float CORNER_RADIUS_DP = 24f;
@@ -24,17 +24,21 @@ public class GlassCardView extends LinearLayout {
   private GlassTheme theme = GlassTheme.byId(GlassTheme.ID_CRYSTAL);
   private int frostPercent = GlassPreferences.DEFAULT_FROST_PERCENT;
   private GlassBackdropView backdropView;
+  private View scrollView;
+  private int scrollContentOffsetX;
+  private int scrollContentOffsetY;
 
   private final float density;
   private final float cornerRadius;
-  private final Path clipPath = new Path();
+  private final RectF fullRect = new RectF();
   private final RectF cardRect = new RectF();
   private final RectF innerRect = new RectF();
   private final RectF glossRect = new RectF();
-  private final Rect srcRect = new Rect();
-  private final RectF dstRect = new RectF();
-  private final int[] selfLoc = new int[2];
-  private final int[] backdropLoc = new int[2];
+  private final Matrix bitmapMatrix = new Matrix();
+
+  private BitmapShader blurredShader;
+  private Bitmap lastBlurredBitmap;
+  private int lastBlurVersion = -1;
 
   private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
   private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -66,17 +70,37 @@ public class GlassCardView extends LinearLayout {
     noisePaint.setShader(GlassBackdrop.getNoiseShader());
   }
 
-  void setBackdropSource(GlassBackdropView view) {
+  void setBackdropSource(GlassBackdropView view, View scroll) {
     this.backdropView = view;
+    this.scrollView = scroll;
     invalidate();
+  }
+
+  void updateScrollOffset(int offsetX, int offsetY) {
+    this.scrollContentOffsetX = offsetX;
+    this.scrollContentOffsetY = offsetY;
   }
 
   void applyTheme(GlassTheme newTheme, int newFrostPercent) {
     if (newTheme == null) {
       return;
     }
+    int clamped = Math.max(0, Math.min(100, newFrostPercent));
+    if (this.theme == newTheme && this.frostPercent == clamped) {
+      return;
+    }
     this.theme = newTheme;
-    this.frostPercent = Math.max(0, Math.min(100, newFrostPercent));
+    this.frostPercent = clamped;
+    shadersDirty = true;
+    invalidate();
+  }
+
+  void updateFrost(int newFrostPercent) {
+    int clamped = Math.max(0, Math.min(100, newFrostPercent));
+    if (this.frostPercent == clamped) {
+      return;
+    }
+    this.frostPercent = clamped;
     shadersDirty = true;
     invalidate();
   }
@@ -84,13 +108,12 @@ public class GlassCardView extends LinearLayout {
   @Override
   protected void onSizeChanged(int w, int h, int oldw, int oldh) {
     super.onSizeChanged(w, h, oldw, oldh);
+    fullRect.set(0f, 0f, w, h);
     float halfStroke = rimPaint.getStrokeWidth() * 0.5f;
     cardRect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke);
     float inset = 1.4f * density;
     innerRect.set(inset, inset, Math.max(inset, w - inset), Math.max(inset, h - inset));
     glossRect.set(0f, 0f, w, Math.min(h * 0.52f, 110f * density));
-    clipPath.reset();
-    clipPath.addRoundRect(new RectF(0f, 0f, w, h), cornerRadius, cornerRadius, Path.Direction.CW);
     shadersDirty = true;
   }
 
@@ -100,10 +123,9 @@ public class GlassCardView extends LinearLayout {
     }
     float frost = frostPercent / 100f;
 
-    // 1. Translucent tinted glass body (clearer at 0%, milkier frosted at 100%)
     int topAlpha = theme.isLight
-        ? Math.round(92 + frost * 96)   // 36%..74% bright milky glass
-        : Math.round(62 + frost * 92);  // 24%..60% dark translucent glass
+        ? Math.round(92 + frost * 96)
+        : Math.round(62 + frost * 92);
     int bottomAlpha = theme.isLight
         ? Math.round(68 + frost * 88)
         : Math.round(88 + frost * 96);
@@ -113,17 +135,14 @@ public class GlassCardView extends LinearLayout {
         GlassTheme.withAlpha(theme.cardTintRgb, bottomAlpha),
         Shader.TileMode.CLAMP));
 
-    // 2. Micro-frost etched grain intensity scales gently with frost
-    noisePaint.setAlpha(Math.round(52 + frost * 145));
+    noisePaint.setAlpha(Math.round(52 + frost * 140));
 
-    // 3. Curved top convex meniscus gloss highlight
     glossPaint.setShader(new LinearGradient(
         0f, 0f, 0f, Math.max(1f, glossRect.height()),
         GlassTheme.withAlpha(theme.glossColor, Math.round((theme.isLight ? 120 : 62) + frost * 26)),
         GlassTheme.withAlpha(theme.glossColor, 0),
         Shader.TileMode.CLAMP));
 
-    // 4. Opposite bottom caustic bounce light
     float causticTop = Math.max(0f, h - Math.min(h * 0.28f, 44f * density));
     causticPaint.setShader(new LinearGradient(
         0f, causticTop, 0f, h,
@@ -131,7 +150,6 @@ public class GlassCardView extends LinearLayout {
         GlassTheme.withAlpha(theme.accent, theme.isLight ? 24 : 30),
         Shader.TileMode.CLAMP));
 
-    // 5. Diagonal Fresnel specular rim (bright catchlight top-left, crisp medium rim bottom-right)
     rimPaint.setShader(new LinearGradient(
         0f, 0f, w, h,
         new int[] {
@@ -143,7 +161,6 @@ public class GlassCardView extends LinearLayout {
         new float[] {0f, 0.34f, 0.68f, 1f},
         Shader.TileMode.CLAMP));
 
-    // 6. Subtle recessed inner glass thickness highlight along top edge
     innerRimPaint.setShader(new LinearGradient(
         0f, 0f, 0f, h,
         GlassTheme.withAlpha(0xFFFFFF, theme.isLight ? 125 : 44),
@@ -165,42 +182,43 @@ public class GlassCardView extends LinearLayout {
       rebuildShaders(w, h);
     }
 
-    int save = canvas.save();
-    canvas.clipPath(clipPath);
-
-    // Step 1: Real blurred aurora backdrop slice behind this card's exact window coordinates
+    // Step 1: Real blurred aurora backdrop slice using BitmapShader + drawRoundRect (zero clipPath)
     if (backdropView != null && backdropView.getWidth() > 0 && backdropView.getHeight() > 0) {
       Bitmap blurred = backdropView.getBlurredBitmap();
+      int ver = backdropView.getBlurVersion();
       if (blurred != null && !blurred.isRecycled()) {
-        getLocationInWindow(selfLoc);
-        backdropView.getLocationInWindow(backdropLoc);
-        float relX = selfLoc[0] - backdropLoc[0];
-        float relY = selfLoc[1] - backdropLoc[1];
-        float sx = blurred.getWidth() / (float) backdropView.getWidth();
-        float sy = blurred.getHeight() / (float) backdropView.getHeight();
-        int left = Math.max(0, Math.min(blurred.getWidth() - 1, Math.round(relX * sx)));
-        int top = Math.max(0, Math.min(blurred.getHeight() - 1, Math.round(relY * sy)));
-        int right = Math.max(left + 1, Math.min(blurred.getWidth(), Math.round((relX + w) * sx)));
-        int bottom = Math.max(top + 1, Math.min(blurred.getHeight(), Math.round((relY + h) * sy)));
-        srcRect.set(left, top, right, bottom);
-        dstRect.set(0f, 0f, w, h);
-        canvas.drawBitmap(blurred, srcRect, dstRect, bitmapPaint);
+        if (blurredShader == null || lastBlurredBitmap != blurred || lastBlurVersion != ver) {
+          lastBlurredBitmap = blurred;
+          lastBlurVersion = ver;
+          blurredShader = new BitmapShader(
+              blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+          bitmapPaint.setShader(blurredShader);
+        }
+        int scrollY = scrollView != null ? scrollView.getScrollY() : 0;
+        float relX = getLeft() + scrollContentOffsetX;
+        float relY = getTop() + scrollContentOffsetY - scrollY;
+        float sx = backdropView.getWidth() / (float) blurred.getWidth();
+        float sy = backdropView.getHeight() / (float) blurred.getHeight();
+        bitmapMatrix.setScale(sx, sy);
+        bitmapMatrix.postTranslate(-relX, -relY);
+        blurredShader.setLocalMatrix(bitmapMatrix);
+        canvas.drawRoundRect(fullRect, cornerRadius, cornerRadius, bitmapPaint);
       }
     }
 
     // Step 2: Translucent glass body fill
-    canvas.drawRect(0f, 0f, w, h, fillPaint);
+    canvas.drawRoundRect(fullRect, cornerRadius, cornerRadius, fillPaint);
 
-    // Step 3: Etched frosted micro-grain noise texture
-    canvas.drawRect(0f, 0f, w, h, noisePaint);
+    // Step 3: Etched frosted micro-grain noise texture (skipped when nearly clear)
+    if (frostPercent > 5) {
+      canvas.drawRoundRect(fullRect, cornerRadius, cornerRadius, noisePaint);
+    }
 
     // Step 4: Convex meniscus gloss across upper surface
-    canvas.drawRect(glossRect, glossPaint);
+    canvas.drawRoundRect(fullRect, cornerRadius, cornerRadius, glossPaint);
 
     // Step 5: Subtle bottom caustic bounce glow
-    canvas.drawRect(0f, 0f, w, h, causticPaint);
-
-    canvas.restoreToCount(save);
+    canvas.drawRoundRect(fullRect, cornerRadius, cornerRadius, causticPaint);
 
     // Step 6: Inner glass thickness bevel
     float innerRadius = Math.max(2f, cornerRadius - 1.4f * density);

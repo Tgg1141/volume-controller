@@ -9,14 +9,16 @@ import android.view.View;
 
 /**
  * Full-bleed themed ambient aurora canvas sitting behind MainActivity's ScrollView.
- * Caches the crisp aurora strictly by theme ID and the blurred copy by (theme ID, blur radius)
- * so dragging the frost slider stays silky smooth with zero unnecessary redraws.
+ * Caches and reuses the crisp and blurred aurora bitmaps so theme switches and frost drags
+ * stay silky smooth with minimal CPU and zero repeated bitmap allocations.
  */
 public class GlassBackdropView extends View {
   private GlassTheme theme = GlassTheme.byId(GlassTheme.ID_CRYSTAL);
   private int frostPercent = GlassPreferences.DEFAULT_FROST_PERCENT;
   private Bitmap crispBitmap;
+  private Canvas crispCanvas;
   private Bitmap blurredBitmap;
+  private Canvas blurredCanvas;
   private int cachedCrispW;
   private int cachedCrispH;
   private String cachedCrispThemeId;
@@ -25,6 +27,7 @@ public class GlassBackdropView extends View {
   private String cachedBlurThemeId;
   private int cachedBlurRadius = -1;
   private final Rect dstRect = new Rect();
+  private int blurVersion;
 
   public GlassBackdropView(Context context) {
     super(context);
@@ -51,7 +54,6 @@ public class GlassBackdropView extends View {
     this.frostPercent = clampedFrost;
 
     if (themeChanged) {
-      crispBitmap = null;
       cachedCrispThemeId = null;
       if (getWidth() > 0 && getHeight() > 0) {
         ensureCrispBitmap(getWidth(), getHeight());
@@ -59,13 +61,29 @@ public class GlassBackdropView extends View {
       invalidate();
     }
     if (blurChanged) {
-      blurredBitmap = null;
       cachedBlurThemeId = null;
       cachedBlurRadius = -1;
       if (getWidth() > 0 && getHeight() > 0) {
         ensureBlurredBitmap(getWidth(), getHeight());
       }
     }
+  }
+
+  /** Lightweight frost-only update: never redraws the crisp aurora or invalidates this view. */
+  void applyFrost(int newFrostPercent) {
+    int clampedFrost = Math.max(0, Math.min(100, newFrostPercent));
+    int nextRadius = GlassBackdrop.blurRadiusForFrost(clampedFrost);
+    this.frostPercent = clampedFrost;
+    if (cachedBlurRadius != nextRadius) {
+      cachedBlurRadius = -1;
+      if (getWidth() > 0 && getHeight() > 0) {
+        ensureBlurredBitmap(getWidth(), getHeight());
+      }
+    }
+  }
+
+  int getBlurVersion() {
+    return blurVersion;
   }
 
   Bitmap getBlurredBitmap() {
@@ -80,6 +98,7 @@ public class GlassBackdropView extends View {
       return;
     }
     if (crispBitmap != null
+        && !crispBitmap.isRecycled()
         && cachedCrispW == w
         && cachedCrispH == h
         && theme.id.equals(cachedCrispThemeId)) {
@@ -89,11 +108,14 @@ public class GlassBackdropView extends View {
     cachedCrispH = h;
     cachedCrispThemeId = theme.id;
 
-    int bw = Math.max(200, Math.min(400, w / 3));
-    int bh = Math.max(200, Math.round(bw * (h / (float) Math.max(1, w))));
-    crispBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-    Canvas c = new Canvas(crispBitmap);
-    GlassBackdrop.drawAurora(c, bw, bh, theme);
+    int bw = Math.max(160, Math.min(280, w / 4));
+    int bh = Math.max(160, Math.round(bw * (h / (float) Math.max(1, w))));
+    if (crispBitmap == null || crispBitmap.isRecycled()
+        || crispBitmap.getWidth() != bw || crispBitmap.getHeight() != bh) {
+      crispBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+      crispCanvas = new Canvas(crispBitmap);
+    }
+    GlassBackdrop.drawAurora(crispCanvas, bw, bh, theme);
   }
 
   private void ensureBlurredBitmap(int w, int h) {
@@ -102,6 +124,7 @@ public class GlassBackdropView extends View {
     }
     int radius = GlassBackdrop.blurRadiusForFrost(frostPercent);
     if (blurredBitmap != null
+        && !blurredBitmap.isRecycled()
         && cachedBlurW == w
         && cachedBlurH == h
         && theme.id.equals(cachedBlurThemeId)
@@ -112,7 +135,16 @@ public class GlassBackdropView extends View {
     cachedBlurH = h;
     cachedBlurThemeId = theme.id;
     cachedBlurRadius = radius;
-    blurredBitmap = GlassBackdrop.createBlurredAurora(w, h, theme, frostPercent);
+
+    int scaledW = Math.max(48, Math.min(72, w / 10));
+    int scaledH = Math.max(48, Math.round(scaledW * (h / (float) Math.max(1, w))));
+    if (blurredBitmap == null || blurredBitmap.isRecycled()
+        || blurredBitmap.getWidth() != scaledW || blurredBitmap.getHeight() != scaledH) {
+      blurredBitmap = Bitmap.createBitmap(scaledW, scaledH, Bitmap.Config.ARGB_8888);
+      blurredCanvas = new Canvas(blurredBitmap);
+    }
+    GlassBackdrop.renderBlurredAurora(blurredBitmap, blurredCanvas, theme, frostPercent);
+    blurVersion++;
   }
 
   @Override

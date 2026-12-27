@@ -80,7 +80,7 @@
     <string name="label_glass_frost">ضبابية الزجاج</string>
     <string name="label_frost_clear">شفاف</string>
     <string name="label_frost_frosted">مضبب</string>
-    <string name="switch_panel_blur">تغبيش الشاشة خلف اللوحة المفتوحة</string>
+    <string name="switch_panel_blur">تغبيش الشاشة خلف اللوحة المفتوحة (يستهلك رسوميات أكثر)</string>
     <string name="hint_panel_blur_unavailable">تغبيش النظام معطل حالياً (مثل وضع توفير الطاقة أو قيود الجهاز).</string>
     <string name="switch_bubble_ring">حلقة مستوى الصوت حول الزر الدائري</string>
     <string name="switch_haptics">اهتزاز لمسي عند الضغط</string>

@@ -34,7 +34,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -74,11 +73,21 @@ public class FloatingVolumeService extends Service {
   // Live glass theme state
   private GlassTheme activeTheme;
   private int frostPercent = GlassPreferences.DEFAULT_FROST_PERCENT;
-  private boolean panelBlurEnabled = true;
+  private boolean panelBlurEnabled = GlassPreferences.DEFAULT_PANEL_BLUR;
   private boolean hapticsEnabled = true;
   private boolean bubbleRingEnabled = true;
   private boolean systemBlurAvailable = false;
   private Consumer<Boolean> crossWindowBlurListener;
+  private String lastNotifThemeId;
+  private String lastAnchorThemeId;
+  private int lastAnchorFrost = -1;
+  private String lastPanelThemeId;
+  private int lastPanelFrost = -1;
+  private boolean panelStyleDirty = true;
+  private boolean panelBlurApplied = false;
+  private int panelBlurAppliedRadius = 0;
+  private int cachedPanelWidth = -1;
+  private int cachedPanelHeight = -1;
 
   private View anchorView; // Bubble, quick pill, or top slider
   private GlassSurfaceDrawable anchorGlass;
@@ -87,6 +96,7 @@ public class FloatingVolumeService extends Service {
   private View closingPanelView;
   private GlassSurfaceDrawable panelGlass;
   private WindowManager.LayoutParams panelParams;
+  private boolean panelOpenVisible = false;
   private ValueAnimator snapAnimator;
   private boolean isPillMode = false;
   private boolean topSliderMode = false;
@@ -133,6 +143,7 @@ public class FloatingVolumeService extends Service {
   private final Map<View, GlassSurfaceDrawable> viewGlassMap = new IdentityHashMap<>();
   private final Map<View, RippleDrawable> viewRippleMap = new IdentityHashMap<>();
   private final PathInterpolator fluidInterpolator = new PathInterpolator(0.2f, 0f, 0f, 1f);
+  private final DecelerateInterpolator pressInterpolator = new DecelerateInterpolator();
   private long lastOutsideCloseTime;
   private boolean suppressAnchorTap;
 
@@ -259,20 +270,41 @@ public class FloatingVolumeService extends Service {
           stopSelf();
           return START_NOT_STICKY;
         }
+        String prevThemeId = activeTheme != null ? activeTheme.id : null;
+        int prevFrost = frostPercent;
+        boolean prevBlur = panelBlurEnabled;
+        boolean prevRing = bubbleRingEnabled;
         loadGlassPreferences();
+        String nextThemeId = activeTheme != null ? activeTheme.id : null;
+        boolean themeChanged = prevThemeId == null || !prevThemeId.equals(nextThemeId);
+        boolean styleChanged = themeChanged || prevFrost != frostPercent;
+        boolean blurChanged = prevBlur != panelBlurEnabled || styleChanged;
         int[] reload = NativeBridge.nativeFloatingReloadSettings();
         if (anchorView == null || reload[0] != 0) {
           hidePanelImmediate();
           setupAnchorView();
         } else {
-          applyGlassToAnchor();
-          applyGlassToPanel();
-          applyPanelWindowBlur();
+          if (styleChanged) {
+            applyGlassToAnchor();
+            if (panelOpenVisible) {
+              applyGlassToPanel();
+              panelStyleDirty = false;
+            } else {
+              panelStyleDirty = true;
+            }
+          }
+          if (blurChanged && panelOpenVisible) {
+            applyPanelWindowBlur();
+          }
           resetTopSliderDimTimer();
           applyOpacity();
-          refreshBubbleMeter();
+          if (prevRing != bubbleRingEnabled || styleChanged) {
+            refreshBubbleMeter();
+          }
           updateAllDisplays();
-          refreshNotificationColor();
+          if (themeChanged) {
+            refreshNotificationColor();
+          }
         }
       }
     }
@@ -283,6 +315,7 @@ public class FloatingVolumeService extends Service {
   public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
     refreshScreenMetrics();
+    cachedPanelHeight = -1;
     if (anchorView != null && anchorParams != null) {
       cancelSnapAnimator();
       int viewW = topSliderMode ? topSliderWidth
@@ -320,6 +353,7 @@ public class FloatingVolumeService extends Service {
       crossWindowBlurListener = null;
     }
     hidePanelImmediate();
+    discardCachedPanel();
     removeViewSafe(anchorView);
     viewGlassMap.clear();
     viewRippleMap.clear();
@@ -348,6 +382,11 @@ public class FloatingVolumeService extends Service {
   }
 
   private void refreshNotificationColor() {
+    String themeId = activeTheme != null ? activeTheme.id : null;
+    if (themeId != null && themeId.equals(lastNotifThemeId)) {
+      return;
+    }
+    lastNotifThemeId = themeId;
     try {
       NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
       if (nm != null) {
@@ -454,6 +493,8 @@ public class FloatingVolumeService extends Service {
     }
     anchorView = null;
     anchorGlass = null;
+    lastAnchorThemeId = null;
+    lastAnchorFrost = -1;
     lastTopSliderTint = 0;
     lastBubbleIconTint = 0;
     pillPct = null;
@@ -494,7 +535,8 @@ public class FloatingVolumeService extends Service {
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT);
     // Use LEFT (not START) so rawX matches x even in RTL Arabic locales.
     anchorParams.gravity = Gravity.TOP | Gravity.LEFT;
@@ -560,6 +602,14 @@ public class FloatingVolumeService extends Service {
     if (anchorView == null || activeTheme == null) {
       return;
     }
+    boolean sameStyle = activeTheme.id.equals(lastAnchorThemeId)
+        && lastAnchorFrost == frostPercent
+        && anchorGlass != null;
+    if (sameStyle) {
+      return;
+    }
+    lastAnchorThemeId = activeTheme.id;
+    lastAnchorFrost = frostPercent;
     if (topSliderMode) {
       if (anchorGlass == null) {
         anchorGlass = new GlassSurfaceDrawable(
@@ -619,6 +669,16 @@ public class FloatingVolumeService extends Service {
     if (panelView == null || activeTheme == null) {
       return;
     }
+    boolean sameStyle = !panelStyleDirty
+        && activeTheme.id.equals(lastPanelThemeId)
+        && lastPanelFrost == frostPercent
+        && panelGlass != null;
+    if (sameStyle) {
+      return;
+    }
+    lastPanelThemeId = activeTheme.id;
+    lastPanelFrost = frostPercent;
+    panelStyleDirty = false;
     if (panelGlass == null) {
       panelGlass = new GlassSurfaceDrawable(
           activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
@@ -779,18 +839,25 @@ public class FloatingVolumeService extends Service {
       return;
     }
     float target = pressed ? 0.92f : 1f;
-    v.animate().scaleX(target).scaleY(target).setDuration(pressed ? 70 : 140)
-        .setInterpolator(new DecelerateInterpolator()).start();
+    v.animate().scaleX(target).scaleY(target).setDuration(pressed ? 60 : 120)
+        .setInterpolator(pressInterpolator).start();
   }
 
   private void applyPanelWindowBlur() {
     if (panelView == null || panelParams == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
       return;
     }
-    boolean wantBlur = panelBlurEnabled && systemBlurAvailable;
+    boolean wantBlur = panelOpenVisible && panelBlurEnabled && systemBlurAvailable;
+    int radius = wantBlur
+        ? Math.max(10, Math.round((14 + frostPercent * 0.20f) * density * 0.5f))
+        : 0;
+    if (panelBlurApplied == wantBlur && panelBlurAppliedRadius == radius) {
+      return;
+    }
+    panelBlurApplied = wantBlur;
+    panelBlurAppliedRadius = radius;
     if (wantBlur) {
       panelParams.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-      int radius = Math.max(12, Math.round((16 + frostPercent * 0.24f) * density * 0.6f));
       panelParams.setBlurBehindRadius(radius);
     } else {
       panelParams.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
@@ -919,13 +986,17 @@ public class FloatingVolumeService extends Service {
                 && NativeBridge.nativeFloatingIsPanelOpen())
               hidePanel();
             if (move[NativeBridge.TOUCH_MOVED] != 0) {
-              anchorParams.x = move[NativeBridge.TOUCH_X];
-              anchorParams.y = move[NativeBridge.TOUCH_Y];
-              updateViewSafe(anchorView, anchorParams);
-              if (anchorGlass != null && screenWidth > 0 && screenHeight > 0) {
-                float nx = ((event.getRawX() / screenWidth) - 0.5f) * 1.4f;
-                float ny = ((event.getRawY() / screenHeight) - 0.5f) * 1.4f;
-                anchorGlass.setSpecularShift(nx, ny);
+              int nextX = move[NativeBridge.TOUCH_X];
+              int nextY = move[NativeBridge.TOUCH_Y];
+              if (nextX != anchorParams.x || nextY != anchorParams.y) {
+                anchorParams.x = nextX;
+                anchorParams.y = nextY;
+                updateViewSafe(anchorView, anchorParams);
+                if (anchorGlass != null && screenWidth > 0 && screenHeight > 0) {
+                  float nx = ((event.getRawX() / screenWidth) - 0.5f) * 1.4f;
+                  float ny = ((event.getRawY() / screenHeight) - 0.5f) * 1.4f;
+                  anchorGlass.setSpecularShift(nx, ny);
+                }
               }
             }
             return true;
@@ -955,6 +1026,11 @@ public class FloatingVolumeService extends Service {
                 performHaptic(anchorView);
                 if (finishedDoubleTap) {
                   hideAnchor();
+                } else if (NativeBridge.nativeFloatingIsPanelOpen()) {
+                  // Close immediately without waiting for double-tap timeout
+                  if (onClick != null) {
+                    onClick.run();
+                  }
                 } else {
                   scheduleAnchorTap(onClick, event.getEventTime(), event.getRawX(), event.getRawY());
                 }
@@ -995,7 +1071,8 @@ public class FloatingVolumeService extends Service {
       }
     };
     pendingAnchorTap = tap;
-    handler.postDelayed(tap, ViewConfiguration.getDoubleTapTimeout());
+    long delay = Math.min(180L, ViewConfiguration.getDoubleTapTimeout());
+    handler.postDelayed(tap, delay);
   }
 
   private void hideAnchor() {
@@ -1105,13 +1182,16 @@ public class FloatingVolumeService extends Service {
   }
 
   @SuppressLint("InflateParams")
-  private void showPanel() {
-    if (NativeBridge.nativeFloatingIsPanelOpen() || anchorView == null || anchorParams == null)
+  private void ensurePanelView() {
+    if (panelView != null && panelParams != null) {
       return;
-
+    }
     LayoutInflater inflater = LayoutInflater.from(this);
     panelView = inflater.inflate(R.layout.overlay_panel, null);
     panelGlass = null;
+    panelStyleDirty = true;
+    cachedPanelWidth = -1;
+    cachedPanelHeight = -1;
 
     panelIcon = panelView.findViewById(R.id.panel_stream_icon);
     panelTitle = panelView.findViewById(R.id.panel_title);
@@ -1124,7 +1204,6 @@ public class FloatingVolumeService extends Service {
     panelBoostVal = panelView.findViewById(R.id.panel_boost_val);
     panelBtnMute = panelView.findViewById(R.id.panel_btn_mute);
 
-    // Find boost label text view safely from its parent row
     if (panelBoostSeekBar != null && panelBoostSeekBar.getParent() instanceof android.view.ViewGroup) {
       android.view.ViewGroup row = (android.view.ViewGroup) panelBoostSeekBar.getParent();
       if (row.getChildCount() > 0 && row.getChildAt(0) instanceof TextView) {
@@ -1233,19 +1312,29 @@ public class FloatingVolumeService extends Service {
     int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
     panelParams = new WindowManager.LayoutParams(NativeBridge.nativeFloatingPanelWidth(),
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         flags,
         PixelFormat.TRANSLUCENT);
     panelParams.gravity = Gravity.TOP | Gravity.LEFT;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && panelBlurEnabled && systemBlurAvailable) {
-      panelParams.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-      int radius = Math.max(12, Math.round((16 + frostPercent * 0.24f) * density * 0.6f));
-      panelParams.setBlurBehindRadius(radius);
+    panelBlurApplied = false;
+    panelBlurAppliedRadius = 0;
+  }
+
+  private void showPanel() {
+    if (NativeBridge.nativeFloatingIsPanelOpen() || anchorView == null || anchorParams == null)
+      return;
+
+    ensurePanelView();
+    if (closingPanelView != null) {
+      closingPanelView.animate().cancel();
+      closingPanelView = null;
     }
 
+    panelOpenVisible = true;
     lastSelectedStream = NativeBridge.nativeFloatingCurrentStream();
     applyGlassToPanel();
 
@@ -1253,17 +1342,38 @@ public class FloatingVolumeService extends Service {
     updateAllDisplays();
     positionPanelNextToAnchor();
 
-    // Springy liquid-glass entrance animation
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      boolean wantBlur = panelBlurEnabled && systemBlurAvailable;
+      int radius = wantBlur
+          ? Math.max(10, Math.round((14 + frostPercent * 0.20f) * density * 0.5f))
+          : 0;
+      panelBlurApplied = wantBlur;
+      panelBlurAppliedRadius = radius;
+      if (wantBlur) {
+        panelParams.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+        panelParams.setBlurBehindRadius(radius);
+      } else {
+        panelParams.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+        panelParams.setBlurBehindRadius(0);
+      }
+    }
+
+    // Crisp hardware-accelerated entrance animation
+    panelView.animate().cancel();
     panelView.setAlpha(0f);
-    panelView.setScaleX(0.88f);
-    panelView.setScaleY(0.88f);
-    addViewSafe(panelView, panelParams);
+    panelView.setScaleX(0.92f);
+    panelView.setScaleY(0.92f);
+    if (panelView.isAttachedToWindow()) {
+      updateViewSafe(panelView, panelParams);
+    } else {
+      addViewSafe(panelView, panelParams);
+    }
     panelView.animate()
         .alpha(1f)
         .scaleX(1f)
         .scaleY(1f)
-        .setDuration(190)
-        .setInterpolator(new OvershootInterpolator(1.04f))
+        .setDuration(140)
+        .setInterpolator(fluidInterpolator)
         .withLayer()
         .start();
     resetAutoCollapse();
@@ -1273,10 +1383,15 @@ public class FloatingVolumeService extends Service {
     if (panelView == null || panelParams == null || anchorView == null || anchorParams == null)
       return;
     int panelW = NativeBridge.nativeFloatingPanelWidth();
-    panelView.measure(View.MeasureSpec.makeMeasureSpec(panelW, View.MeasureSpec.EXACTLY),
-        View.MeasureSpec.UNSPECIFIED);
-    int panelH = panelView.getMeasuredHeight() > 0
-        ? panelView.getMeasuredHeight()
+    panelParams.width = panelW;
+    if (cachedPanelWidth != panelW || cachedPanelHeight <= 0) {
+      panelView.measure(View.MeasureSpec.makeMeasureSpec(panelW, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.UNSPECIFIED);
+      cachedPanelWidth = panelW;
+      cachedPanelHeight = panelView.getMeasuredHeight();
+    }
+    int panelH = cachedPanelHeight > 0
+        ? cachedPanelHeight
         : NativeBridge.nativeFloatingFallbackPanelHeight();
     int anchorW = anchorView.getWidth() > 0 ? anchorView.getWidth()
                                             : NativeBridge.nativeFloatingFallbackAnchorSize();
@@ -1305,28 +1420,32 @@ public class FloatingVolumeService extends Service {
   private void hidePanel() {
     handler.removeCallbacks(autoCollapseRunnable);
     final View closing = panelView;
-    if (closing == null) {
+    if (closing == null || !panelOpenVisible) {
       NativeBridge.nativeFloatingPanelClosed();
       return;
     }
-    if (closingPanelView != null) {
-      closingPanelView.animate().cancel();
-      removeViewSafe(closingPanelView);
-      closingPanelView = null;
+    panelOpenVisible = false;
+    NativeBridge.nativeFloatingPanelClosed();
+    // Immediately turn off full-screen blur before closing animation runs.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && panelBlurApplied && panelParams != null) {
+      panelBlurApplied = false;
+      panelBlurAppliedRadius = 0;
+      panelParams.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+      panelParams.setBlurBehindRadius(0);
+      updateViewSafe(closing, panelParams);
     }
     closingPanelView = closing;
-    clearPanelRefs();
-    NativeBridge.nativeFloatingPanelClosed();
+    closing.animate().cancel();
     closing.animate()
         .alpha(0f)
-        .scaleX(0.91f)
-        .scaleY(0.91f)
-        .setDuration(120)
+        .scaleX(0.93f)
+        .scaleY(0.93f)
+        .setDuration(95)
         .setInterpolator(fluidInterpolator)
         .withLayer()
         .withEndAction(() -> {
-          removeViewSafe(closing);
-          if (closingPanelView == closing) {
+          if (closingPanelView == closing && !panelOpenVisible) {
+            removeViewSafe(closing);
             closingPanelView = null;
           }
         })
@@ -1337,21 +1456,25 @@ public class FloatingVolumeService extends Service {
     if (handler != null) {
       handler.removeCallbacks(autoCollapseRunnable);
     }
-    if (closingPanelView != null) {
-      closingPanelView.animate().cancel();
-      removeViewSafe(closingPanelView);
-      closingPanelView = null;
-    }
+    panelOpenVisible = false;
+    closingPanelView = null;
     if (panelView != null) {
       panelView.animate().cancel();
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && panelBlurApplied && panelParams != null) {
+        panelBlurApplied = false;
+        panelBlurAppliedRadius = 0;
+        panelParams.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+        panelParams.setBlurBehindRadius(0);
+      }
       removeViewSafe(panelView);
     }
-    clearPanelRefs();
     NativeBridge.nativeFloatingPanelClosed();
   }
 
-  private void clearPanelRefs() {
+  private void discardCachedPanel() {
     if (panelView != null) {
+      panelView.animate().cancel();
+      removeViewSafe(panelView);
       viewGlassMap.remove(chipMedia);
       viewRippleMap.remove(chipMedia);
       viewGlassMap.remove(chipRing);
@@ -1370,6 +1493,8 @@ public class FloatingVolumeService extends Service {
       viewRippleMap.remove(panelBtnClose);
     }
     panelView = null;
+    closingPanelView = null;
+    panelOpenVisible = false;
     panelGlass = null;
     panelParams = null;
     panelIcon = null;
@@ -1388,6 +1513,13 @@ public class FloatingVolumeService extends Service {
     panelBtnSettings = null;
     panelBtnClose = null;
     lastPanelIconTint = 0;
+    lastPanelThemeId = null;
+    lastPanelFrost = -1;
+    panelStyleDirty = true;
+    panelBlurApplied = false;
+    panelBlurAppliedRadius = 0;
+    cachedPanelWidth = -1;
+    cachedPanelHeight = -1;
   }
 
   private void resetAutoCollapse() {
@@ -1449,7 +1581,9 @@ public class FloatingVolumeService extends Service {
     if ((updates & NativeBridge.UPDATE_PANEL_STREAM) != 0) {
       int stream = NativeBridge.nativeFloatingCurrentStream();
       panelTitle.setText(UiRes.streamLabelRes(NativeBridge.nativeStreamLabelCode(stream)));
-      refreshPanelStreamChips(stream);
+      if (stream != lastSelectedStream) {
+        refreshPanelStreamChips(stream);
+      }
     }
     if ((updates & NativeBridge.UPDATE_PANEL_PCT) != 0)
       panelPercent.setText(

@@ -11,11 +11,12 @@ final class GlassPreferences {
   private static final String PREFERENCES_NAME = "volume_controller_prefs";
   private static final String KEY_THEME_ID = "glass_theme_id";
   private static final String KEY_FROST_PERCENT = "glass_frost_percent";
-  private static final String KEY_PANEL_BLUR = "glass_panel_blur";
+  private static final String KEY_PANEL_BLUR = "glass_panel_blur_v2";
   private static final String KEY_HAPTICS = "glass_haptics";
   private static final String KEY_BUBBLE_RING = "glass_bubble_ring";
 
   static final int DEFAULT_FROST_PERCENT = 55;
+  static final boolean DEFAULT_PANEL_BLUR = false;
 
   private GlassPreferences() {}
 
@@ -46,7 +47,7 @@ final class GlassPreferences {
   }
 
   static boolean isPanelBlurEnabled(Context context) {
-    return prefs(context).getBoolean(KEY_PANEL_BLUR, true);
+    return prefs(context).getBoolean(KEY_PANEL_BLUR, DEFAULT_PANEL_BLUR);
   }
 
   static void setPanelBlurEnabled(Context context, boolean enabled) {

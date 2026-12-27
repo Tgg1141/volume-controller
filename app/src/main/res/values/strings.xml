@@ -80,7 +80,7 @@
     <string name="label_glass_frost">Glass Frost</string>
     <string name="label_frost_clear">Clear</string>
     <string name="label_frost_frosted">Frosted</string>
-    <string name="switch_panel_blur">Blur screen behind open panel</string>
+    <string name="switch_panel_blur">Blur screen behind open panel (uses more GPU)</string>
     <string name="hint_panel_blur_unavailable">System blur is currently disabled (e.g. battery saver or device limit).</string>
     <string name="switch_bubble_ring">Volume level ring on bubble</string>
     <string name="switch_haptics">Haptic feedback</string>

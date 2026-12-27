@@ -90,6 +90,9 @@ public class MainActivity extends Activity {
   private final Map<View, GlassSurfaceDrawable> glassDrawables = new IdentityHashMap<>();
   private final Map<View, RippleDrawable> rippleDrawables = new IdentityHashMap<>();
   private final Rect visibleCardRect = new Rect();
+  private final int[] scrollLoc = new int[2];
+  private final int[] backdropLoc = new int[2];
+  private String lastSystemBarThemeId;
   private GlassSurfaceDrawable headerBubbleGlass;
   private GlassSurfaceDrawable statusBadgeGlass;
 
@@ -142,6 +145,9 @@ public class MainActivity extends Activity {
       }
     }
   };
+
+  private final View.OnLayoutChangeListener layoutOffsetListener =
+      (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> syncCardOffsets();
 
   private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
     @Override
@@ -247,10 +253,28 @@ public class MainActivity extends Activity {
 
   private void setupGlassBackdropAndScroll() {
     for (GlassCardView card : glassCards) {
-      card.setBackdropSource(glassBackdrop);
+      card.setBackdropSource(glassBackdrop, mainScroll);
     }
     if (mainScroll != null) {
+      mainScroll.addOnLayoutChangeListener(layoutOffsetListener);
       mainScroll.getViewTreeObserver().addOnScrollChangedListener(scrollBlurListener);
+    }
+    if (glassBackdrop != null) {
+      glassBackdrop.addOnLayoutChangeListener(layoutOffsetListener);
+    }
+  }
+
+  private void syncCardOffsets() {
+    if (glassBackdrop == null || mainScroll == null || mainScroll.getChildCount() == 0) {
+      return;
+    }
+    View content = mainScroll.getChildAt(0);
+    mainScroll.getLocationInWindow(scrollLoc);
+    glassBackdrop.getLocationInWindow(backdropLoc);
+    int baseOffsetX = (scrollLoc[0] - backdropLoc[0]) + content.getLeft();
+    int baseOffsetY = (scrollLoc[1] - backdropLoc[1]) + content.getTop();
+    for (int i = 0; i < glassCards.size(); i++) {
+      glassCards.get(i).updateScrollOffset(baseOffsetX, baseOffsetY);
     }
   }
 
@@ -324,10 +348,10 @@ public class MainActivity extends Activity {
         frostPercent = progress;
         pendingFrostValue = progress;
         tvFrostVal.setText(NativeBridge.nativeFormatPercent(progress));
-        applyGlassTheme(activeTheme, frostPercent);
+        applyFrostOnly(progress);
         if (!frostUpdatePending) {
           frostUpdatePending = true;
-          bar.postDelayed(sendFrostRunnable, 90);
+          bar.postDelayed(sendFrostRunnable, 120);
         }
       }
 
@@ -495,6 +519,25 @@ public class MainActivity extends Activity {
     });
   }
 
+  private void applyFrostOnly(int frost) {
+    if (activeTheme == null) {
+      return;
+    }
+    glassBackdrop.applyFrost(frost);
+    for (int i = 0; i < glassCards.size(); i++) {
+      glassCards.get(i).updateFrost(frost);
+    }
+    if (headerBubbleGlass != null) {
+      headerBubbleGlass.updateTheme(activeTheme, frost);
+    }
+    if (statusBadgeGlass != null) {
+      statusBadgeGlass.updateTheme(activeTheme, frost);
+    }
+    for (GlassSurfaceDrawable drawable : glassDrawables.values()) {
+      drawable.updateTheme(activeTheme, frost);
+    }
+  }
+
   private void applyGlassTheme(GlassTheme theme, int frost) {
     if (theme == null) {
       return;
@@ -578,6 +621,10 @@ public class MainActivity extends Activity {
   }
 
   private void applySystemBars(GlassTheme theme) {
+    if (theme.id.equals(lastSystemBarThemeId)) {
+      return;
+    }
+    lastSystemBarThemeId = theme.id;
     Window window = getWindow();
     if (window == null) {
       return;
@@ -822,7 +869,11 @@ public class MainActivity extends Activity {
   @Override
   protected void onDestroy() {
     if (mainScroll != null) {
+      mainScroll.removeOnLayoutChangeListener(layoutOffsetListener);
       mainScroll.getViewTreeObserver().removeOnScrollChangedListener(scrollBlurListener);
+    }
+    if (glassBackdrop != null) {
+      glassBackdrop.removeOnLayoutChangeListener(layoutOffsetListener);
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEnabledListener != null) {
       WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
