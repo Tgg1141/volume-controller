@@ -9,7 +9,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -35,7 +37,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
@@ -83,6 +87,11 @@ public class MainActivity extends Activity {
   private ScrollView mainScroll;
   private final List<GlassCardView> glassCards = new ArrayList<>();
   private final List<ThemeOption> themeOptions = new ArrayList<>();
+  private final Map<View, GlassSurfaceDrawable> glassDrawables = new IdentityHashMap<>();
+  private final Map<View, RippleDrawable> rippleDrawables = new IdentityHashMap<>();
+  private final Rect visibleCardRect = new Rect();
+  private GlassSurfaceDrawable headerBubbleGlass;
+  private GlassSurfaceDrawable statusBadgeGlass;
 
   private FrameLayout headerIconFrame;
   private ImageView headerIconImg;
@@ -126,8 +135,11 @@ public class MainActivity extends Activity {
   };
 
   private final ViewTreeObserver.OnScrollChangedListener scrollBlurListener = () -> {
-    for (GlassCardView card : glassCards) {
-      card.invalidate();
+    for (int i = 0; i < glassCards.size(); i++) {
+      GlassCardView card = glassCards.get(i);
+      if (card.getGlobalVisibleRect(visibleCardRect)) {
+        card.invalidate();
+      }
     }
   };
 
@@ -493,11 +505,15 @@ public class MainActivity extends Activity {
       card.applyTheme(theme, frost);
     }
 
-    // Header glass bubble
-    GlassSurfaceDrawable headerBubble = new GlassSurfaceDrawable(
-        theme, frost, GlassSurfaceDrawable.SHAPE_OVAL, GlassSurfaceDrawable.STYLE_BUBBLE, 27f,
-        density);
-    headerIconFrame.setBackground(headerBubble);
+    // Header glass bubble (reused in-place)
+    if (headerBubbleGlass == null) {
+      headerBubbleGlass = new GlassSurfaceDrawable(
+          theme, frost, GlassSurfaceDrawable.SHAPE_OVAL, GlassSurfaceDrawable.STYLE_BUBBLE, 27f,
+          density);
+      headerIconFrame.setBackground(headerBubbleGlass);
+    } else {
+      headerBubbleGlass.updateTheme(theme, frost);
+    }
     headerIconImg.setImageTintList(ColorStateList.valueOf(theme.accent));
 
     // Typography hierarchy
@@ -587,34 +603,67 @@ public class MainActivity extends Activity {
   }
 
   private void styleChip(TextView chip, boolean active, GlassTheme theme, int frost) {
-    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
-        theme,
-        frost,
-        GlassSurfaceDrawable.SHAPE_RECT,
-        active ? GlassSurfaceDrawable.STYLE_ACTIVE : GlassSurfaceDrawable.STYLE_IDLE,
-        13f,
-        density);
-    chip.setBackground(GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor));
+    int style = active ? GlassSurfaceDrawable.STYLE_ACTIVE : GlassSurfaceDrawable.STYLE_IDLE;
+    GlassSurfaceDrawable bg = glassDrawables.get(chip);
+    if (bg == null) {
+      bg = new GlassSurfaceDrawable(
+          theme, frost, GlassSurfaceDrawable.SHAPE_RECT, style, 13f, density);
+      RippleDrawable ripple =
+          (RippleDrawable) GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor);
+      glassDrawables.put(chip, bg);
+      rippleDrawables.put(chip, ripple);
+      chip.setBackground(ripple);
+    } else {
+      bg.setStyle(style);
+      bg.updateTheme(theme, frost);
+      RippleDrawable ripple = rippleDrawables.get(chip);
+      if (ripple != null) {
+        ripple.setColor(ColorStateList.valueOf(theme.rippleColor));
+      }
+    }
     chip.setTextColor(active ? theme.onAccentText : theme.textPrimary);
   }
 
   private void styleCircleBtn(ImageButton btn, GlassTheme theme, int frost, int iconTint) {
-    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
-        theme, frost, GlassSurfaceDrawable.SHAPE_OVAL, GlassSurfaceDrawable.STYLE_IDLE, 20f,
-        density);
-    btn.setBackground(GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor));
+    GlassSurfaceDrawable bg = glassDrawables.get(btn);
+    if (bg == null) {
+      bg = new GlassSurfaceDrawable(
+          theme, frost, GlassSurfaceDrawable.SHAPE_OVAL, GlassSurfaceDrawable.STYLE_IDLE, 20f,
+          density);
+      RippleDrawable ripple =
+          (RippleDrawable) GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor);
+      glassDrawables.put(btn, bg);
+      rippleDrawables.put(btn, ripple);
+      btn.setBackground(ripple);
+    } else {
+      bg.updateTheme(theme, frost);
+      RippleDrawable ripple = rippleDrawables.get(btn);
+      if (ripple != null) {
+        ripple.setColor(ColorStateList.valueOf(theme.rippleColor));
+      }
+    }
     btn.setImageTintList(ColorStateList.valueOf(iconTint));
   }
 
   private void stylePrimaryButton(Button btn, boolean danger, GlassTheme theme, int frost) {
-    GlassSurfaceDrawable bg = new GlassSurfaceDrawable(
-        theme,
-        frost,
-        GlassSurfaceDrawable.SHAPE_RECT,
-        danger ? GlassSurfaceDrawable.STYLE_DANGER : GlassSurfaceDrawable.STYLE_ACTIVE,
-        18f,
-        density);
-    btn.setBackground(GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor));
+    int style = danger ? GlassSurfaceDrawable.STYLE_DANGER : GlassSurfaceDrawable.STYLE_ACTIVE;
+    GlassSurfaceDrawable bg = glassDrawables.get(btn);
+    if (bg == null) {
+      bg = new GlassSurfaceDrawable(
+          theme, frost, GlassSurfaceDrawable.SHAPE_RECT, style, 18f, density);
+      RippleDrawable ripple =
+          (RippleDrawable) GlassSurfaceDrawable.wrapRipple(bg, theme.rippleColor);
+      glassDrawables.put(btn, bg);
+      rippleDrawables.put(btn, ripple);
+      btn.setBackground(ripple);
+    } else {
+      bg.setStyle(style);
+      bg.updateTheme(theme, frost);
+      RippleDrawable ripple = rippleDrawables.get(btn);
+      if (ripple != null) {
+        ripple.setColor(ColorStateList.valueOf(theme.rippleColor));
+      }
+    }
     btn.setTextColor(theme.onAccentText);
   }
 
@@ -897,10 +946,14 @@ public class MainActivity extends Activity {
     boolean running = status[NativeBridge.STATUS_RUNNING] != 0;
     tvStatusBadge.setText(UiRes.statusBadgeTextRes(running));
     tvStatusBadge.setTextColor(running ? activeTheme.accentGreen : activeTheme.textSecondary);
-    GlassSurfaceDrawable badgeBg = new GlassSurfaceDrawable(
-        activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
-        GlassSurfaceDrawable.STYLE_IDLE, 13f, density);
-    tvStatusBadge.setBackground(badgeBg);
+    if (statusBadgeGlass == null) {
+      statusBadgeGlass = new GlassSurfaceDrawable(
+          activeTheme, frostPercent, GlassSurfaceDrawable.SHAPE_RECT,
+          GlassSurfaceDrawable.STYLE_IDLE, 13f, density);
+      tvStatusBadge.setBackground(statusBadgeGlass);
+    } else {
+      statusBadgeGlass.updateTheme(activeTheme, frostPercent);
+    }
     tvPermissionHint.setText(UiRes.statusHintRes(status[NativeBridge.STATUS_HINT_CODE]));
     btnToggleOverlay.setText(UiRes.statusButtonRes(status[NativeBridge.STATUS_BUTTON_CODE]));
     stylePrimaryButton(btnToggleOverlay, status[NativeBridge.STATUS_DANGER] != 0,

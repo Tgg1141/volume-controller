@@ -2,7 +2,6 @@ package com.tgg.volumecontroller;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -64,8 +63,7 @@ public class GlassCardView extends LinearLayout {
     rimPaint.setStrokeWidth(Math.max(1f, 1.25f * density));
     innerRimPaint.setStyle(Paint.Style.STROKE);
     innerRimPaint.setStrokeWidth(Math.max(1f, 0.85f * density));
-    Bitmap noise = GlassBackdrop.getNoiseBitmap();
-    noisePaint.setShader(new BitmapShader(noise, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+    noisePaint.setShader(GlassBackdrop.getNoiseShader());
   }
 
   void setBackdropSource(GlassBackdropView view) {

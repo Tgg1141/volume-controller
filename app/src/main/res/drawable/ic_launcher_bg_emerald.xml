@@ -4,20 +4,31 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="135"
-                android:startColor="#123624"
-                android:centerColor="#091E14"
-                android:endColor="#040E09" />
+                android:startColor="#0B2A1C"
+                android:centerColor="#061810"
+                android:endColor="#020B07" />
         </shape>
     </item>
-    <item>
+    <item android:width="92dp" android:height="92dp" android:gravity="top|left">
         <shape android:shape="rectangle">
             <gradient
                 android:type="radial"
-                android:gradientRadius="70dp"
-                android:centerX="0.5"
-                android:centerY="0.48"
-                android:startColor="#4022C572"
-                android:endColor="#000E9E8C" />
+                android:gradientRadius="68dp"
+                android:centerX="0.28"
+                android:centerY="0.26"
+                android:startColor="#7522C572"
+                android:endColor="#0022C572" />
+        </shape>
+    </item>
+    <item android:width="88dp" android:height="88dp" android:gravity="bottom|right">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="64dp"
+                android:centerX="0.76"
+                android:centerY="0.76"
+                android:startColor="#550E9E8C"
+                android:endColor="#008BE064" />
         </shape>
     </item>
 </layer-list>

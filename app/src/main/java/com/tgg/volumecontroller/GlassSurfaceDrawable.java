@@ -37,7 +37,7 @@ final class GlassSurfaceDrawable extends Drawable {
   static final int STYLE_DANGER = 4;
 
   private final int shape;
-  private final int style;
+  private int style;
   private final float density;
   private final float cornerRadiusPx;
 
@@ -121,12 +121,27 @@ final class GlassSurfaceDrawable extends Drawable {
     return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
   }
 
+  void setStyle(int newStyle) {
+    if (this.style != newStyle) {
+      this.style = newStyle;
+      float rimWidthDp = newStyle == STYLE_BUBBLE ? 1.65f
+          : (newStyle == STYLE_OVERLAY ? 1.35f : 1.05f);
+      rimPaint.setStrokeWidth(Math.max(1f, rimWidthDp * this.density));
+      shadersDirty = true;
+      invalidateSelf();
+    }
+  }
+
   void updateTheme(GlassTheme newTheme, int newFrostPercent) {
     if (newTheme == null) {
       return;
     }
+    int clamped = Math.max(0, Math.min(100, newFrostPercent));
+    if (this.theme == newTheme && this.frostPercent == clamped) {
+      return;
+    }
     this.theme = newTheme;
-    this.frostPercent = Math.max(0, Math.min(100, newFrostPercent));
+    this.frostPercent = clamped;
     this.shadersDirty = true;
     invalidateSelf();
   }

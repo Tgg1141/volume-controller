@@ -1,6 +1,7 @@
 package com.tgg.volumecontroller;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
@@ -13,6 +14,7 @@ import java.util.Random;
  */
 final class GlassBackdrop {
   private static Bitmap cachedNoise;
+  private static BitmapShader cachedNoiseShader;
 
   private GlassBackdrop() {}
 
@@ -38,6 +40,15 @@ final class GlassBackdrop {
     bmp.setPixels(pixels, 0, size, 0, 0, size, size);
     cachedNoise = bmp;
     return bmp;
+  }
+
+  /** Shared static BitmapShader for cards/surfaces that do not shift localMatrix. */
+  static BitmapShader getNoiseShader() {
+    if (cachedNoiseShader == null || cachedNoise == null || cachedNoise.isRecycled()) {
+      cachedNoiseShader = new BitmapShader(
+          getNoiseBitmap(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+    }
+    return cachedNoiseShader;
   }
 
   /**
@@ -110,14 +121,18 @@ final class GlassBackdrop {
    * Works identically across Android 8.0 through 14 with zero RenderScript dependency.
    */
   static Bitmap createBlurredAurora(int targetW, int targetH, GlassTheme theme, int frostPercent) {
-    int scaledW = Math.max(96, Math.min(220, targetW / 4));
-    int scaledH = Math.max(96, Math.round(scaledW * (targetH / (float) Math.max(1, targetW))));
+    int scaledW = Math.max(84, Math.min(144, targetW / 5));
+    int scaledH = Math.max(84, Math.round(scaledW * (targetH / (float) Math.max(1, targetW))));
     Bitmap bmp = Bitmap.createBitmap(scaledW, scaledH, Bitmap.Config.ARGB_8888);
     Canvas canvas = new Canvas(bmp);
     drawAurora(canvas, scaledW, scaledH, theme);
-    int radius = Math.max(4, Math.min(28, 6 + Math.round(frostPercent * 0.22f)));
+    int radius = blurRadiusForFrost(frostPercent);
     stackBlur(bmp, radius);
     return bmp;
+  }
+
+  static int blurRadiusForFrost(int frostPercent) {
+    return Math.max(4, Math.min(20, 4 + Math.round(frostPercent * 0.16f)));
   }
 
   /** Fast Mario Klingemann StackBlur adapted for ARGB_8888 bitmaps. */
